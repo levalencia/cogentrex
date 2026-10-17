@@ -29,6 +29,8 @@ traceability only and is not a current capability claim. The removal boundary,
 preserved Visual Learning surfaces, migration behavior, and undeployed database
 status are recorded in [`docs/evidence/learning-tutor-removal-2026-09-17.md`](evidence/learning-tutor-removal-2026-09-17.md).
 
+PR #32 merged as `1511aee` and the controlled rollout was deployed to the retained local stack without replacing PostgreSQL or Redis. Readiness, 299 indexed vocabulary sources, default-off global discovery, exact explicit-context retrieval, and desktop/mobile Glossary behavior were observed. This remains local deployment evidence only; the external learning-media library was still stale at `33c56af` during this acceptance.
+
 ### Historical candidate baseline (superseded)
 
 The following records the pre-merge candidate status at `feature/skills-project-instructions-mcp` for historical traceability. Code evidence was anchored at `9eaf49e`; exact-head `verify.sh` PASS at `26e36737` with backend 1,537 passed / 4 skipped, Svelte 0/0, Vitest 53, Playwright 33. These numbers are superseded by the merged main CI results above.
