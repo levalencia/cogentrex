@@ -9,6 +9,7 @@ from app.runtime.anthropic import (
     anthropic_response,
     normalize_anthropic_usage,
     normalize_json_mode_content,
+    stream_anthropic_message,
 )
 from app.runtime.capabilities import ProviderCapabilities
 from app.runtime.models import Message, ModelResponse, Role, ToolDefinition
@@ -62,7 +63,9 @@ class FoundryAdapter:
             json_prefill_enabled=False,
         )
         if hasattr(self._client, "messages"):
-            response = await self._client.messages.create(model=self.model, **request)
+            response = await stream_anthropic_message(
+                self._client, model=self.model, request=request
+            )
             return anthropic_response(response, json_mode=effective_format == "json")
 
         # Compatibility seam for injected HTTP transports used in deterministic tests.

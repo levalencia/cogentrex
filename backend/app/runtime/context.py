@@ -14,6 +14,7 @@ from app.agents.agent import SYSTEM_PROMPT
 from app.memory.advanced import get_token_count
 from app.runtime.context_provenance import EffectiveContext, EffectiveContextManifest
 from app.runtime.models import Message, Role
+from app.runtime.output_limit import output_limit_notice
 
 
 async def _assemble_messages(
@@ -28,6 +29,7 @@ async def _assemble_messages(
     current_message_id: int | None = None,
     *,
     tool_budget: int,
+    max_output_tokens: int | None = None,
 ) -> tuple[tuple[Message, ...], tuple[int | None, ...]]:
     descriptions = (
         json.dumps(tools.list_tools(), indent=2) if tools.list_tools() else "None configured"
@@ -54,6 +56,8 @@ async def _assemble_messages(
         )
     if system_prompt_extra:
         prompt += system_prompt_extra
+    if max_output_tokens is not None:
+        prompt += output_limit_notice(max_output_tokens)
 
     result = [Message(Role.SYSTEM, prompt)]
     source_ids: list[int | None] = [None]
@@ -144,6 +148,7 @@ async def build_effective_context(
     current_message_id: int | None = None,
     asset_hmac_key: bytes | None = None,
     tool_budget: int = 20,
+    max_output_tokens: int | None = None,
 ) -> EffectiveContext:
     messages, source_ids = await _assemble_messages(
         user_input,
@@ -156,6 +161,7 @@ async def build_effective_context(
         persistent_memory_text,
         current_message_id,
         tool_budget=tool_budget,
+        max_output_tokens=max_output_tokens,
     )
     return EffectiveContext(
         messages=messages,
@@ -193,6 +199,7 @@ async def build_messages(
     persistent_memory_text: str = "",
     *,
     tool_budget: int = 20,
+    max_output_tokens: int | None = None,
 ) -> list[Message]:
     messages, _ = await _assemble_messages(
         user_input,
@@ -204,5 +211,6 @@ async def build_messages(
         user_id,
         persistent_memory_text,
         tool_budget=tool_budget,
+        max_output_tokens=max_output_tokens,
     )
     return list(messages)

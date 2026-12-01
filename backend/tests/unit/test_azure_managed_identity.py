@@ -5,6 +5,7 @@ No live Azure or provider calls — all credentials and HTTP are faked.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass
@@ -52,6 +53,37 @@ def _ok_completion(content: str = "ok") -> dict[str, Any]:
         "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 5, "completion_tokens": 2},
     }
+
+
+def _as_stream(body: dict[str, Any]) -> httpx.Response:
+    """Serve a plain completion body as the equivalent SSE stream; the adapter always streams.
+
+    These tests assert on the Authorization header and on logging, not on the wire format, so they
+    keep their completion bodies and put them on the wire the way a real server would.
+    """
+    choice = body["choices"][0]
+    message = choice.get("message") or {}
+    base = {"id": "c1", "object": "chat.completion.chunk"}
+    chunks = [
+        {
+            **base,
+            "choices": [
+                {"index": 0, "delta": {"role": "assistant", **message}, "finish_reason": None}
+            ],
+        },
+        {
+            **base,
+            "choices": [
+                {"index": 0, "delta": {}, "finish_reason": choice.get("finish_reason") or "stop"}
+            ],
+        },
+    ]
+    if "usage" in body:
+        chunks.append({**base, "choices": [], "usage": body["usage"]})
+    payload = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    return httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content=payload.encode()
+    )
 
 
 def _make_adapter_with_transport(
@@ -245,7 +277,7 @@ class TestAuthorizationHeaderPerRequest:
 
         def handler(req: httpx.Request) -> httpx.Response:
             captured_requests.append(req)
-            return httpx.Response(200, json=_ok_completion())
+            return _as_stream(_ok_completion())
 
         adapter = _make_adapter_with_transport(handler, token_provider=provider)
         await adapter.chat([{"role": "user", "content": "hi"}])
@@ -260,7 +292,7 @@ class TestAuthorizationHeaderPerRequest:
 
         def handler(req: httpx.Request) -> httpx.Response:
             captured_requests.append(req)
-            return httpx.Response(200, json=_ok_completion())
+            return _as_stream(_ok_completion())
 
         adapter = _make_adapter_with_transport(handler, api_key="sk-static")
         await adapter.chat([{"role": "user", "content": "hi"}])
@@ -282,7 +314,7 @@ class TestAuthorizationHeaderPerRequest:
 
         def handler(req: httpx.Request) -> httpx.Response:
             captured_auth.append(req.headers["authorization"])
-            return httpx.Response(200, json=_ok_completion())
+            return _as_stream(_ok_completion())
 
         adapter = _make_adapter_with_transport(handler, token_provider=provider)
 
@@ -307,7 +339,7 @@ class TestAuthorizationHeaderPerRequest:
 
         def handler(req: httpx.Request) -> httpx.Response:
             captured_requests.append(req)
-            return httpx.Response(200, json=_ok_completion("typed answer"))
+            return _as_stream(_ok_completion("typed answer"))
 
         adapter = _make_adapter_with_transport(handler, token_provider=provider)
         result = await adapter.complete([Message(Role.USER, "hello")])
@@ -331,7 +363,7 @@ class TestNoTokenInLogs:
         provider = AzureTokenProvider(cred)
 
         def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, json=_ok_completion())
+            return _as_stream(_ok_completion())
 
         adapter = _make_adapter_with_transport(handler, token_provider=provider)
 

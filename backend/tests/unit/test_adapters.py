@@ -135,12 +135,11 @@ class TestOpenAIAdapter:
 
         def handler(request: httpx.Request) -> httpx.Response:
             requests.append(request)
-            return httpx.Response(
-                200,
-                json={
+            return completion_as_stream(
+                {
                     "choices": [{"message": {"content": "Hello from OpenAI!"}}],
                     "usage": {"prompt_tokens": 10, "completion_tokens": 5},
-                },
+                }
             )
 
         adapter = OpenAIAdapter(api_key="test-key", model="gpt-4o")
@@ -161,6 +160,8 @@ class TestOpenAIAdapter:
             "messages": messages,
             "max_tokens": 123,
             "temperature": 0.25,
+            "stream": True,
+            "stream_options": {"include_usage": True},
         }
 
     @pytest.mark.unit
@@ -176,6 +177,82 @@ class TestOpenAIAdapter:
 
         with pytest.raises(httpx.HTTPStatusError):
             await adapter.chat([{"role": "user", "content": "hi"}])
+
+
+def completion_as_stream(body: dict) -> httpx.Response:
+    """Serve a non-streaming completion body as the equivalent SSE stream.
+
+    The adapter always streams. Tests written against plain completion bodies keep asserting on
+    behaviour and use this to put the same data on the wire the way a real server would.
+    """
+    choice = body["choices"][0]
+    message = dict(choice.get("message") or {})
+    chunks: list[dict] = []
+    base = {"id": "c1", "object": "chat.completion.chunk"}
+    if "model" in body:
+        base["model"] = body["model"]
+    delta: dict = {"role": "assistant"}
+    if message.get("content") is not None:
+        delta["content"] = message["content"]
+    if message.get("tool_calls"):
+        delta["tool_calls"] = [
+            {
+                "index": i,
+                "id": call.get("id"),
+                "type": call.get("type"),
+                "function": call.get("function"),
+            }
+            for i, call in enumerate(message["tool_calls"])
+        ]
+    chunks.append({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]})
+    finish = choice.get("finish_reason") or "stop"
+    last: dict = {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}
+    chunks.append(last)
+    if "usage" in body:
+        chunks.append({**base, "choices": [], "usage": body["usage"]})
+    payload = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    return httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content=payload.encode()
+    )
+
+
+def body_as_ndjson(body: dict) -> httpx.Response:
+    """Serve a non-streaming ``/api/chat`` body as the equivalent NDJSON stream.
+
+    The adapter always streams. Tests written against whole bodies keep asserting on behaviour and
+    use this to put the same data on the wire the way Ollama does: the text and any tool calls on
+    one line, then a closing ``done`` line carrying the counts.
+    """
+    message = dict(body.get("message") or {})
+    first = {"model": body.get("model", "m"), "message": message, "done": False}
+    closing = {
+        "model": body.get("model", "m"),
+        "message": {"role": "assistant", "content": ""},
+        "done": True,
+    }
+    for key in ("done_reason", "prompt_eval_count", "eval_count"):
+        if key in body:
+            closing[key] = body[key]
+    text = json.dumps(first) + "\n" + json.dumps(closing) + "\n"
+    return httpx.Response(
+        200, headers={"content-type": "application/x-ndjson"}, content=text.encode()
+    )
+
+
+class _FakeStream:
+    """Stands in for the SDK's ``messages.stream(...)`` context manager in hand-rolled fakes."""
+
+    def __init__(self, response) -> None:
+        self._response = response
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc) -> bool:
+        return False
+
+    async def get_final_message(self):
+        return self._response
 
 
 class TestAnthropicAdapter:
@@ -204,6 +281,24 @@ class TestAnthropicAdapter:
                     ],
                     usage=SimpleNamespace(input_tokens=10, output_tokens=5),
                     stop_reason="tool_use",
+                )
+
+            def stream(self, **kwargs):
+                request.update(kwargs)
+                return _FakeStream(
+                    SimpleNamespace(
+                        content=[
+                            SimpleNamespace(type="text", text="Checking weather. "),
+                            SimpleNamespace(
+                                type="tool_use",
+                                id="call-weather",
+                                name="weather",
+                                input={"city": "Ghent"},
+                            ),
+                        ],
+                        usage=SimpleNamespace(input_tokens=10, output_tokens=5),
+                        stop_reason="tool_use",
+                    )
                 )
 
         class Client:
@@ -307,6 +402,16 @@ class TestFoundryAdapter:
                     stop_reason="end_turn",
                 )
 
+            def stream(self, **kwargs):
+                request.update(kwargs)
+                return _FakeStream(
+                    SimpleNamespace(
+                        content=[SimpleNamespace(type="text", text="Hello from Foundry!")],
+                        usage=SimpleNamespace(input_tokens=10, output_tokens=5),
+                        stop_reason="end_turn",
+                    )
+                )
+
         class Client:
             def __init__(self, **kwargs):
                 constructor.update(kwargs)
@@ -346,6 +451,16 @@ class TestFoundryAdapter:
                     content=[SimpleNamespace(type="text", text='{"answer":"ok"}')],
                     usage=SimpleNamespace(input_tokens=10, output_tokens=5),
                     stop_reason="end_turn",
+                )
+
+            def stream(self, **kwargs):
+                request.update(kwargs)
+                return _FakeStream(
+                    SimpleNamespace(
+                        content=[SimpleNamespace(type="text", text='{"answer":"ok"}')],
+                        usage=SimpleNamespace(input_tokens=10, output_tokens=5),
+                        stop_reason="end_turn",
+                    )
                 )
 
         class Client:
@@ -394,12 +509,11 @@ class TestOllamaAdapter:
 
         def handler(request: httpx.Request) -> httpx.Response:
             requests.append(request)
-            return httpx.Response(
-                200,
-                json={
+            return body_as_ndjson(
+                {
                     "message": {"role": "assistant", "content": "Hello from Ollama!"},
                     "eval_count": 42,
-                },
+                }
             )
 
         adapter = OllamaAdapter(model="llama3")
@@ -415,7 +529,7 @@ class TestOllamaAdapter:
         assert json.loads(requests[0].content) == {
             "model": "llama3",
             "messages": messages,
-            "stream": False,
+            "stream": True,
             "options": {"num_predict": 222},
         }
 
@@ -426,9 +540,8 @@ class TestOllamaAdapter:
 
         def handler(request: httpx.Request) -> httpx.Response:
             requests.append(request)
-            return httpx.Response(
-                200,
-                json={
+            return body_as_ndjson(
+                {
                     "message": {
                         "role": "assistant",
                         "content": "",
@@ -441,7 +554,7 @@ class TestOllamaAdapter:
                             }
                         ],
                     }
-                },
+                }
             )
 
         adapter = OllamaAdapter(model="llama3", native_tools_enabled=True)

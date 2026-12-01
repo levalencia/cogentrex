@@ -15,6 +15,7 @@ from typing import Any, Literal
 import httpx
 import structlog
 
+from app.agents.ollama_stream import StreamFormatError, assemble_ollama_stream
 from app.observability.logging import safe_value_metadata
 from app.runtime.capabilities import ProviderCapabilities, UnsupportedProviderCapability
 from app.runtime.models import Message, ModelResponse, Role, TokenUsage, ToolCall, ToolDefinition
@@ -352,15 +353,20 @@ class OllamaAdapter:
             raise UnsupportedProviderCapability("ollama", (capability,))
 
     async def _send(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        response = await self._client.post("/api/chat", json=payload)
-        response.raise_for_status()
-        try:
-            data = response.json()
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
-            raise _invalid_response() from None
-        if type(data) is not dict:
-            raise _invalid_response()
-        return data
+        # Stream every request so a long local generation is not one idle connection that a timeout
+        # can cut. The pieces are rebuilt into the ordinary reply body, which the strict parser then
+        # validates exactly as it validated a non-streamed one.
+        streaming_payload = {**payload, "stream": True}
+        async with self._client.stream("POST", "/api/chat", json=streaming_payload) as response:
+            if response.status_code >= 400:
+                await response.aread()
+                response.raise_for_status()
+            try:
+                return await assemble_ollama_stream(response.aiter_lines())
+            except StreamFormatError:
+                raise _invalid_response() from None
+            except (UnicodeDecodeError, httpx.DecodingError):
+                raise _invalid_response() from None
 
     async def complete(
         self,

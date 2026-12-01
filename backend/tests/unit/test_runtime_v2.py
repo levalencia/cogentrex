@@ -239,18 +239,28 @@ async def test_anthropic_native_tool_schema_and_tool_use(monkeypatch) -> None:
 
     captured = {}
 
+    reply = SimpleNamespace(
+        content=[
+            SimpleNamespace(type="tool_use", id="t1", name="weather", input={"city": "Ghent"})
+        ],
+        usage=SimpleNamespace(input_tokens=4, output_tokens=2),
+        stop_reason="tool_use",
+    )
+
+    class Stream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc) -> bool:
+            return False
+
+        async def get_final_message(self):
+            return reply
+
     class Messages:
-        async def create(self, **kwargs):
+        def stream(self, **kwargs):
             captured.update(kwargs)
-            return SimpleNamespace(
-                content=[
-                    SimpleNamespace(
-                        type="tool_use", id="t1", name="weather", input={"city": "Ghent"}
-                    )
-                ],
-                usage=SimpleNamespace(input_tokens=4, output_tokens=2),
-                stop_reason="tool_use",
-            )
+            return Stream()
 
     class Client:
         def __init__(self, **kwargs):

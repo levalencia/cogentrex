@@ -9,11 +9,20 @@ GET /api/admin/metrics     — System metrics (circuit breaker, rate limiter, ag
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.runtime.output_limit import (
+    DEFAULT_OUTPUT_TOKENS,
+    DEFAULT_RESPONSE_CHARS,
+    MAX_OUTPUT_TOKENS,
+    MAX_RESPONSE_CHARS,
+    MIN_OUTPUT_TOKENS,
+    MIN_RESPONSE_CHARS,
+)
 from app.security.auth import require_admin
 
 logger = structlog.get_logger()
@@ -114,6 +123,116 @@ async def reset_circuit_breaker(name: str, request: Request) -> dict:
     breaker.reset()
     logger.info("circuit_breaker_manual_reset", name=name)
     return {"status": "reset", "name": name}
+
+
+# --- Durable runtime settings ---
+
+
+class RuntimeSettingsUpdate(BaseModel):
+    """Any subset of the known settings. Unknown fields and explicit nulls are rejected, and every
+    value is validated against its shared bounds before anything is stored."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    max_output_tokens: int | None = Field(default=None, ge=MIN_OUTPUT_TOKENS, le=MAX_OUTPUT_TOKENS)
+    max_response_chars: int | None = Field(
+        default=None, ge=MIN_RESPONSE_CHARS, le=MAX_RESPONSE_CHARS
+    )
+
+    @model_validator(mode="after")
+    def _at_least_one_and_no_explicit_null(self) -> RuntimeSettingsUpdate:
+        sent = self.model_fields_set
+        if not sent:
+            raise ValueError("send at least one setting")
+        for name in sent:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
+
+
+def _view_of(row: Any, default: int, low: int, high: int) -> dict:
+    stored = row.int_value if row is not None else None
+    return {
+        "value": stored if stored is not None else default,
+        "source": "database" if stored is not None else "default",
+        "default": default,
+        "bounds": {"min": low, "max": high},
+        "updated_by": row.updated_by if row is not None else None,
+        "updated_at": row.updated_at.isoformat() if row is not None else None,
+    }
+
+
+async def _runtime_settings_view(request: Request) -> dict:
+    repo = request.app.state.runtime_settings
+    tokens = _view_of(
+        await repo.get_row(), DEFAULT_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS
+    )
+    chars = _view_of(
+        await repo.get_response_row(),
+        DEFAULT_RESPONSE_CHARS,
+        MIN_RESPONSE_CHARS,
+        MAX_RESPONSE_CHARS,
+    )
+    return {
+        # The original flat shape for max_output_tokens is kept, so existing clients keep working.
+        "max_output_tokens": tokens["value"],
+        "source": tokens["source"],
+        "default": tokens["default"],
+        "bounds": tokens["bounds"],
+        "updated_by": tokens["updated_by"],
+        "updated_at": tokens["updated_at"],
+        "max_response_chars": chars,
+    }
+
+
+@router.get("/runtime-settings")
+async def get_runtime_settings(request: Request) -> dict:
+    """Current runtime limits and where each value comes from."""
+    return await _runtime_settings_view(request)
+
+
+@router.put("/runtime-settings")
+async def update_runtime_settings(
+    body: RuntimeSettingsUpdate,
+    request: Request,
+    admin: dict = Depends(require_admin),  # noqa: B008
+) -> dict:
+    """Persist one or both runtime limits. Takes effect on the next chat request.
+
+    All values are validated before the first write, so a bad field never leaves a good one
+    half-applied.
+    """
+    admin_id = str(admin.get("username") or admin.get("user_id") or "admin")
+    repo = request.app.state.runtime_settings
+    audit = request.app.state.audit_logger
+    changes: list[tuple[str, dict]] = []
+    if body.max_output_tokens is not None:
+        changes.append(
+            (
+                "max_output_tokens",
+                await repo.set_max_output_tokens(body.max_output_tokens, updated_by=admin_id),
+            )
+        )
+    if body.max_response_chars is not None:
+        changes.append(
+            (
+                "max_response_chars",
+                await repo.set_max_response_chars(body.max_response_chars, updated_by=admin_id),
+            )
+        )
+    for name, change in changes:
+        await audit.log(
+            agent_id=admin_id,
+            action="runtime_settings.update",
+            resource=name,
+            parameters={"old": change["old"], "new": change["new"]},
+            result="success",
+            security_level="info",
+        )
+        logger.info(
+            "runtime_settings_updated", key=name, old=change["old"], new=change["new"], by=admin_id
+        )
+    return await _runtime_settings_view(request)
 
 
 # --- Settings ---

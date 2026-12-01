@@ -396,7 +396,12 @@ async def test_cache_usage_and_provider_identity_are_preserved_in_runtime_events
 async def test_terminal_provider_stop_reason_is_normalized(raw_reason, expected):
     provider = Provider([ModelResponse("answer", provider_stop_reason=raw_reason)])
 
-    result = await AgentRuntime(provider, NoTools()).run([Message(Role.USER, "go")])
+    # max_continuations=0 keeps this test about stop-reason normalisation only. With continuation
+    # enabled, a text reply cut at the output cap is continued instead of stopping the run; that
+    # behaviour is covered in test_output_limit_runtime.py.
+    result = await AgentRuntime(provider, NoTools(), budget=RuntimeBudget(max_continuations=0)).run(
+        [Message(Role.USER, "go")]
+    )
 
     assert result.stop_reason is expected
     if expected is not StopReason.COMPLETED:

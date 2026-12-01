@@ -116,6 +116,32 @@ def anthropic_request(
     return request
 
 
+class ProviderStreamIncompleteError(RuntimeError):
+    """A streamed model reply ended before the provider signalled completion."""
+
+
+async def stream_anthropic_message(client: Any, *, model: str, request: Mapping[str, Any]) -> Any:
+    """Send ``request`` as a streaming call and return the SDK's fully accumulated message.
+
+    The Anthropic SDK refuses a non-streaming ``messages.create`` whose ``max_tokens`` it estimates
+    could run past ten minutes (about 21,333 tokens), raising ``ValueError`` before any network
+    call. A streaming request has no such limit, and ``get_final_message`` yields the same message
+    object ``create`` would, so every caller keeps one code path for any output size.
+
+    A stream that ends before ``message_stop`` raises instead of returning a silent partial reply.
+    """
+    async with client.messages.stream(model=model, **request) as stream:
+        message = await stream.get_final_message()
+    # The SDK does not raise when the connection ends early: it returns whatever text arrived with
+    # ``stop_reason=None``. Passing that on would let a dropped connection look like a finished
+    # answer, so an unfinished stream is an error.
+    if getattr(message, "stop_reason", None) is None:
+        raise ProviderStreamIncompleteError(
+            "provider stream ended before message_stop (no stop_reason received)"
+        )
+    return message
+
+
 def normalize_json_mode_content(content: str) -> str:
     """Remove only an exact JSON Markdown fence; never extract arbitrary embedded JSON."""
 

@@ -471,6 +471,24 @@ class ProjectBudgetRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class RuntimeSettingRow(Base):
+    """Admin-editable integer runtime limit, one row per setting key."""
+
+    __tablename__ = "runtime_settings"
+    __table_args__ = (
+        CheckConstraint(
+            "(key <> 'max_output_tokens' OR (int_value >= 256 AND int_value <= 128000)) "
+            "AND (key <> 'max_response_chars' OR (int_value >= 1000 AND int_value <= 2000000))",
+            name="ck_runtime_settings_output_tokens_range",
+        ),
+    )
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    int_value: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ModelChargeRow(Base):
     """Safe monetary reservation and reconciliation metadata for one model dispatch."""
 
@@ -1199,8 +1217,8 @@ class DatabaseStore:
                 revisions = tuple(result.scalars())
             except Exception as exc:
                 raise RuntimeError("database schema is not managed by Alembic") from exc
-        if revisions != ("20260918_25",):
-            raise RuntimeError("database schema is not at expected Alembic head 20260918_25")
+        if revisions != ("20260930_28",):
+            raise RuntimeError("database schema is not at expected Alembic head 20260930_28")
         logger.info("database_schema_verified", alembic_revision=revisions[0])
 
     @property
