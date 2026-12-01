@@ -22,7 +22,7 @@ CORE_TABLES = (
     "artifacts",
 )
 CORE_METADATA = [Base.metadata.tables[name] for name in CORE_TABLES]
-EXPECTED_HEAD = "20260918_25"
+EXPECTED_HEAD = "20260930_28"
 
 
 def _config(database: Path) -> Config:

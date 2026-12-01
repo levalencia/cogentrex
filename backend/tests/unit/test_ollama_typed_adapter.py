@@ -15,6 +15,29 @@ from app.runtime.models import Message, Role, TokenUsage, ToolCall, ToolDefiniti
 from app.runtime.structured_output import ResponseContract
 
 
+def body_as_ndjson(body: dict) -> httpx.Response:
+    """Serve a non-streaming ``/api/chat`` body as the equivalent NDJSON stream.
+
+    The adapter always streams. Tests written against whole bodies keep asserting on behaviour and
+    use this to put the same data on the wire the way Ollama does: the text and any tool calls on
+    one line, then a closing ``done`` line carrying the counts.
+    """
+    message = dict(body.get("message") or {})
+    first = {"model": body.get("model", "m"), "message": message, "done": False}
+    closing = {
+        "model": body.get("model", "m"),
+        "message": {"role": "assistant", "content": ""},
+        "done": True,
+    }
+    for key in ("done_reason", "prompt_eval_count", "eval_count"):
+        if key in body:
+            closing[key] = body[key]
+    text = json.dumps(first) + "\n" + json.dumps(closing) + "\n"
+    return httpx.Response(
+        200, headers={"content-type": "application/x-ndjson"}, content=text.encode()
+    )
+
+
 def adapter_with_response(
     payload: object,
     requests: list[httpx.Request],
@@ -22,7 +45,7 @@ def adapter_with_response(
 ) -> OllamaAdapter:
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(200, json=payload)
+        return body_as_ndjson(payload)  # type: ignore[arg-type]
 
     adapter = OllamaAdapter(model="configured-model", **kwargs)
     adapter._client = httpx.AsyncClient(
@@ -63,7 +86,7 @@ async def test_typed_text_request_response_usage_stop_and_actual_model() -> None
             {"role": "system", "content": "Be concise"},
             {"role": "user", "content": "Hi"},
         ],
-        "stream": False,
+        "stream": True,
         "options": {"num_predict": 77},
     }
     assert result.content == "Hello"
@@ -375,12 +398,21 @@ async def test_contract_and_format_are_mutually_exclusive_before_network() -> No
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("payload", [{}, {"message": "bad"}])
+def test_structurally_malformed_bodies_raise_stable_error(payload: object) -> None:
+    """Bodies that cannot be put on a stream. The streaming path rebuilds a body and hands it to
+    this same parser, so its strictness is what these assert."""
+    from app.agents.ollama_adapter import _parse_response
+
+    with pytest.raises(OllamaAdapterError):
+        _parse_response(payload, selected_model="m", request_namespace="n")
+
+
+@pytest.mark.unit
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "payload",
     [
-        {},
-        {"message": "bad"},
         response(message={"role": "assistant", "content": []}),
         response(prompt_eval_count=-1),
         response(eval_count=True),

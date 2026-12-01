@@ -20,7 +20,9 @@ from app.runtime.monetary_budget import (
     PricingCandidate,
     usd_limit_to_nusd,
 )
+from app.runtime.output_limit import DEFAULT_OUTPUT_TOKENS
 from app.runtime.ports import ModelProvider, ToolAuthorizer
+from app.security.compliance import default_compliance, with_max_response_length
 from app.security.default_policy import default_policy_engine
 from app.security.persistence_redactor import PersistenceRedactor
 from app.services.effect_ledger import EffectRepository
@@ -151,6 +153,8 @@ def create_chat_runtime(
     provider_is_budgeted: bool = False,
     run_limit_usd: Any | None = None,
     runtime_budget: RuntimeBudget | None = None,
+    max_output_tokens: int | None = None,
+    max_response_chars: int | None = None,
     reflection_policy: ReflectionPolicy | None = None,
     authorizer: ToolAuthorizer | None = None,
     result_recorder: Callable[[str], Awaitable[None]] | None = None,
@@ -208,6 +212,14 @@ def create_chat_runtime(
             max_structured_retries=settings.structured_output_retries,
             max_context_tokens=settings.context_length,
             context_output_reserve_tokens=_CONTEXT_OUTPUT_RESERVE_TOKENS,
+            max_output_tokens=(
+                max_output_tokens if max_output_tokens is not None else DEFAULT_OUTPUT_TOKENS
+            ),
+        ),
+        compliance=(
+            default_compliance
+            if max_response_chars is None
+            else with_max_response_length(default_compliance, max_response_chars)
         ),
         policy_engine=default_policy_engine(),
         authorizer=authorizer,

@@ -18,10 +18,47 @@ from app.runtime.models import Message, Role, TokenUsage, ToolCall, ToolDefiniti
 from app.runtime.structured_output import ResponseContract
 
 
+def completion_as_stream(body: dict) -> httpx.Response:
+    """Serve a non-streaming completion body as the equivalent SSE stream.
+
+    The adapter always streams. Tests written against plain completion bodies keep asserting on
+    behaviour and use this to put the same data on the wire the way a real server would.
+    """
+    choice = body["choices"][0]
+    message = dict(choice.get("message") or {})
+    chunks: list[dict] = []
+    base = {"id": "c1", "object": "chat.completion.chunk"}
+    if "model" in body:
+        base["model"] = body["model"]
+    delta: dict = {"role": "assistant"}
+    if message.get("content") is not None:
+        delta["content"] = message["content"]
+    if message.get("tool_calls"):
+        delta["tool_calls"] = [
+            {
+                "index": i,
+                "id": call.get("id"),
+                "type": call.get("type"),
+                "function": call.get("function"),
+            }
+            for i, call in enumerate(message["tool_calls"])
+        ]
+    chunks.append({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]})
+    finish = choice.get("finish_reason") or "stop"
+    last: dict = {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}
+    chunks.append(last)
+    if "usage" in body:
+        chunks.append({**base, "choices": [], "usage": body["usage"]})
+    payload = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+    return httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content=payload.encode()
+    )
+
+
 def adapter_with_response(payload: object, requests: list[httpx.Request]) -> OpenAIAdapter:
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(200, json=payload)
+        return completion_as_stream(payload)  # type: ignore[arg-type]
 
     adapter = OpenAIAdapter("test", model="configured-model")
     adapter._client = httpx.AsyncClient(
@@ -65,6 +102,8 @@ async def test_typed_text_request_response_and_usage() -> None:
             {"role": "user", "content": "Hi"},
         ],
         "max_tokens": 77,
+        "stream": True,
+        "stream_options": {"include_usage": True},
     }
     assert result.content == "Hello"
     assert result.usage == TokenUsage(12, 3)
@@ -244,13 +283,26 @@ async def test_response_model_overrides_configured_model() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "payload",
     [
         {},
         {"choices": []},
         {"choices": [{"message": "bad"}]},
+    ],
+)
+def test_structurally_malformed_bodies_raise_stable_typed_error(payload: object) -> None:
+    """Shapes that cannot be put on a stream. The streaming path rebuilds a completion body and
+    hands it to this same parser, so its strictness is what these assert."""
+    with pytest.raises(OpenAIAdapterError, match="Invalid OpenAI response"):
+        openai_adapter._parse_response(payload, configured_model="configured-model")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
         response(usage={"prompt_tokens": -1, "completion_tokens": 2}),
         response(usage={"prompt_tokens": True, "completion_tokens": 2}),
     ],
@@ -408,7 +460,7 @@ async def test_model_identity_is_bounded_sanitized_and_never_logged_raw(
         adapter = OpenAIAdapter("test", model=configured_model)
 
         def handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, json=response(model=response_model))
+            return completion_as_stream(response(model=response_model))
 
         await adapter._client.aclose()
         adapter._client = httpx.AsyncClient(

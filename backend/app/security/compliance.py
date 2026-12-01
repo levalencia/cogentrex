@@ -7,7 +7,7 @@ Enforces content policies (max length, forbidden topics, required disclaimers).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass
@@ -184,6 +184,26 @@ class MandatoryComplianceService:
         if isinstance(value, tuple):
             return tuple(self.enforce_payload(item) for item in value)
         return value
+
+
+def with_max_response_length(
+    service: MandatoryComplianceService, max_chars: int
+) -> MandatoryComplianceService:
+    """Return a service identical to ``service`` except for the final-answer character cap.
+
+    A NEW service and policy are built: the shared module-level default is never mutated, so one
+    request's configured cap can never leak into another's. Forbidden topics, required
+    disclaimers and content categories are carried over untouched; only the length changes.
+    """
+    from app.runtime.output_limit import MAX_RESPONSE_CHARS, MIN_RESPONSE_CHARS
+
+    if type(max_chars) is not int or not MIN_RESPONSE_CHARS <= max_chars <= MAX_RESPONSE_CHARS:
+        raise ValueError(
+            f"max_response_chars must be an integer between {MIN_RESPONSE_CHARS} "
+            f"and {MAX_RESPONSE_CHARS}"
+        )
+    policy = replace(service._checker.policy, max_response_length=max_chars)
+    return MandatoryComplianceService(ComplianceChecker(policy))
 
 
 # Module-level default instances for easy import

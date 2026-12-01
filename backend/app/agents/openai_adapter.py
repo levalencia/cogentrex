@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol
 import httpx
 import structlog
 
+from app.agents.openai_stream import StreamFormatError, assemble_stream
 from app.observability.logging import safe_value_metadata
 from app.runtime.capabilities import ProviderCapabilities
 from app.runtime.models import Message, ModelResponse, Role, TokenUsage, ToolCall, ToolDefinition
@@ -293,15 +294,25 @@ class OpenAIAdapter:
         if self._token_provider is not None:
             token = await self._token_provider.get_bearer_token()
             headers["Authorization"] = f"Bearer {token}"
-        response = await self._client.post("/chat/completions", json=payload, headers=headers)
-        response.raise_for_status()
-        try:
-            data = response.json()
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
-            raise _invalid_response() from None
-        if type(data) is not dict:
-            raise _invalid_response()
-        return data
+        # Stream every request. A long reply on a non-streaming call can exceed gateway and proxy
+        # idle timeouts, and some providers refuse large ``max_tokens`` unless streaming. The reply
+        # is rebuilt into the ordinary completion shape so the strict parser validates it exactly
+        # as it validates a non-streamed body. ``include_usage`` asks for the final token counts;
+        # a server that ignores it yields an empty usage, never an invented one.
+        streaming_payload = {**payload, "stream": True, "stream_options": {"include_usage": True}}
+        async with self._client.stream(
+            "POST", "/chat/completions", json=streaming_payload, headers=headers
+        ) as response:
+            if response.status_code >= 400:
+                await response.aread()
+                response.raise_for_status()
+            try:
+                reply = await assemble_stream(response.aiter_lines())
+            except StreamFormatError:
+                raise _invalid_response() from None
+            except (UnicodeDecodeError, httpx.DecodingError):
+                raise _invalid_response() from None
+        return reply.as_completion()
 
     async def complete(
         self,

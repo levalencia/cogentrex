@@ -42,6 +42,7 @@ from app.security.dependencies import enforce_rate_limit
 from app.security.live_approvals import ApprovalBroker
 from app.services.artifacts import Artifact, detect_artifact_in_response
 from app.services.monetary_budget import MonetaryBudgetRepository
+from app.services.runtime_settings import effective_output_limit, effective_response_limit
 from app.tools.registry import SecureToolRegistry
 from app.tools.skill_discovery import GovernedSkillDiscoveryTools
 
@@ -257,6 +258,8 @@ async def chat_stream_real(
         current_message_id = await memory.store(conv_id, "user", user_message, user["user_id"])
         if current_message_id is None:
             raise RuntimeError("context_message_persistence_failed")
+        output_limit = await effective_output_limit(request.app.state.runtime_settings, settings)
+        response_limit = await effective_response_limit(request.app.state.runtime_settings)
         prepared = await request.app.state.request_context_preparer.prepare(
             owner_id=user["user_id"],
             project_id=body.project_id,
@@ -275,6 +278,7 @@ async def chat_stream_real(
             max_tokens=settings.context_length,
             selection_limit=settings.skills_top_k,
             tool_budget=settings.agent_max_tool_calls,
+            max_output_tokens=output_limit,
         )
         effective_context = prepared.effective_context
         skills_used = list(prepared.skills_used)
@@ -339,6 +343,8 @@ async def chat_stream_real(
             redactor=request.app.state.persistence_redactor,
             log_buffer=request.app.state.log_buffer,
             event_sink=event_sink,
+            max_output_tokens=output_limit,
+            max_response_chars=response_limit,
             authorizer=approval_broker.authorizer(run_context),
             result_recorder=lambda answer: memory.store(
                 conv_id, "assistant", answer, user["user_id"]

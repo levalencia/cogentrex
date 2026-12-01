@@ -47,6 +47,48 @@ provides the validated, machine-readable baseline for capstone gap status and ev
 
 Legend: **Yes**, **Partial**, **No**, **N/A**.
 
+## Runtime settings (current Alembic head)
+
+The current Alembic head is `20260930_28`. Revision `20260929_26` adds the durable
+`runtime_settings` table behind the admin-editable limits (`GET`/`PUT /api/admin/runtime-settings`);
+`20260930_27` widens the per-call output-token range from 256..32000 to 256..128000; and
+`20260930_28` gives each setting its own database-enforced range, adding `max_response_chars`
+(1,000..2,000,000).
+
+There are two separate limits, and they are easy to confuse:
+
+- `max_output_tokens` bounds what the MODEL may write in one call. A reply cut at it is continued
+  (up to three times) by asking the model to repeat its last words, then removing that overlap.
+- `max_response_chars` bounds the FINISHED answer. It replaces the 10,000-character cap that the
+  compliance step used to hard-code. That cap cut long replies before storage, which removed the
+  closing `</html>` of a generated page, so no artifact could be extracted. Its default is still
+  10,000, so nothing changes until an administrator raises it.
+
+Every model adapter streams (Anthropic and Foundry through the SDK stream, OpenAI-compatible
+through server-sent events, Ollama through newline-delimited JSON), so a large `max_tokens` is no
+longer refused client-side. The Anthropic SDK refuses a non-streaming request above about 21,333
+tokens; that was observed and reproduced, and it is what broke a saved limit of 32,000.
+
+What is verified, and what is not:
+
+- Verified by deterministic tests: the streaming readers (scripted wire streams), continuation and
+  overlap removal (including about 630,000 generated cases), the learned-limit wrapper, the admin
+  API for both settings, the compliance override, a real `/api/chat` call that is cut at the
+  default cap and kept whole after the cap is raised, all three migrations (SQLite, and a real
+  PostgreSQL upgrade and downgrade for 26 and 27), and the settings card.
+- Verified against real servers: Ollama with a local `qwen2.5:0.5b`; and Claude Opus 4.6 on Foundry
+  for a 32,000-token request and for continuation seams (12 seams, 0 defective lines).
+- **Not verified against a live Foundry, OpenAI or DeepSeek endpoint** for the OpenAI-compatible
+  stream, and not through a browser for a live reply that crosses a continuation seam.
+- Raising `max_response_chars` removes a safety net rather than adding one: an administrator who
+  sets it very high accepts that very long answers are stored and returned. Forbidden-topic and
+  disclaimer checks still run on the full text.
+- The 128,000-token ceiling is an outer fence, not a promise. A provider that rejects a value
+  states what it accepts; the runtime reads that, retries once, and remembers it per model for the
+  life of the process (the cache is in memory and is lost on restart).
+- Foundry's Anthropic-compatible endpoint answers `models.retrieve` with `api_not_supported`, so a
+  model's limit cannot be asked of it.
+
 ## Skills + Project Instructions (merged to main)
 
 The repository implements migrations `20260901_15` through `20260918_25`, ten

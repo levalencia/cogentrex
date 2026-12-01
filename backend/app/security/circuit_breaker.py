@@ -240,4 +240,21 @@ class CircuitBreakingProvider:
         except UnsupportedProviderCapability:
             raise
         except Exception as exc:
+            # Callers get one stable, non-leaking error. Without this line the real cause was lost:
+            # a request the provider will never accept looked identical to an outage. Log the
+            # exception TYPE and HTTP status only. The message can echo prompts or credentials.
+            status = getattr(exc, "status_code", None)
+            if status is None:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+            status = status if isinstance(status, int) else None
+            logger.warning(
+                "provider_call_failed",
+                error_type=type(exc).__name__,
+                status_code=status,
+                failure_kind=(
+                    "client_error"
+                    if status is not None and 400 <= status < 500
+                    else "server_or_network"
+                ),
+            )
             raise ProviderUnavailableError("Model provider temporarily unavailable") from exc

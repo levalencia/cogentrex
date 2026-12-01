@@ -72,6 +72,7 @@ from app.routes.stream import router as stream_router
 from app.routes.tasks import router as tasks_router
 from app.runtime.factory import budget_model_provider
 from app.runtime.images import ImageAttachmentStore
+from app.runtime.output_limit_learning import LearnedLimits, LimitLearningProvider
 from app.runtime.support import as_model_provider
 from app.security.approval_repository import ApprovalRepository
 from app.security.audit_logger import StructuredAuditLogger
@@ -90,6 +91,7 @@ from app.services.documents import DocumentRepository
 from app.services.key_rotation import MemoryKeyRotationService
 from app.services.request_context import RequestContextPreparationService
 from app.services.run_exports import RunExportService
+from app.services.runtime_settings import RuntimeSettingsRepository
 from app.services.sql_json_vector_store import SqlJsonVectorStore
 from app.services.task_queue import ClaimedJob, DurableJobQueue
 from app.skills.bootstrap import BundledSkillBootstrap
@@ -209,6 +211,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         HttpSkillFetcher(),
     )
     app.state.capability_preferences = CapabilityPreferenceRepository(repository.session_factory)
+    app.state.runtime_settings = RuntimeSettingsRepository(repository.session_factory)
     app.state.request_context_preparer = RequestContextPreparationService(
         app.state.skill_discovery,
         app.state.context_enrichment,
@@ -356,8 +359,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         name=settings.llm_provider,
     )
     app.state.provider_breaker = breaker
+    # The learner sits INSIDE the breaker, directly around the real provider. A provider that
+    # rejects an over-large max_tokens is then handled (read the limit, retry once) before the
+    # breaker would count a client error as an outage or hide its wording.
+    app.state.learned_output_limits = LearnedLimits()
     app.state.model_provider = CircuitBreakingProvider(
-        as_model_provider(app.state.model_provider_factory(settings)), breaker
+        LimitLearningProvider(
+            as_model_provider(app.state.model_provider_factory(settings)),
+            app.state.learned_output_limits,
+            model_key=f"{settings.llm_provider}:{settings.llm_model}",
+        ),
+        breaker,
     )
     app.state.evidence_verifier = (
         EvidenceVerifierSpecialist(

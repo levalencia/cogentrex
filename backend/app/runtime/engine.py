@@ -33,6 +33,16 @@ from app.runtime.monetary_budget import (
     ModelBudgetExhausted,
     estimate_request_input_tokens,
 )
+from app.runtime.output_limit import (
+    DEFAULT_MAX_CONTINUATIONS,
+    DEFAULT_OUTPUT_TOKENS,
+    MAX_CONTINUATIONS_CEILING,
+    MAX_OUTPUT_TOKENS,
+    MIN_OUTPUT_TOKENS,
+    continue_instruction,
+    join_continuation,
+    tail_for_overlap,
+)
 from app.runtime.ports import (
     ModelProvider,
     PolicyAwareToolExecutor,
@@ -90,6 +100,9 @@ class StopReason(StrEnum):
     ERROR = "error"
 
 
+DEFAULT_CONTEXT_OUTPUT_RESERVE_TOKENS = 4_096
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimeBudget:
     max_iterations: int = 15
@@ -100,7 +113,9 @@ class RuntimeBudget:
     final_synthesis_tokens: int = 2_048
     max_structured_retries: int = 1
     max_context_tokens: int = 200_000
-    context_output_reserve_tokens: int = 4_096
+    context_output_reserve_tokens: int = DEFAULT_CONTEXT_OUTPUT_RESERVE_TOKENS
+    max_output_tokens: int = DEFAULT_OUTPUT_TOKENS
+    max_continuations: int = DEFAULT_MAX_CONTINUATIONS
 
     def __post_init__(self) -> None:
         if self.max_iterations < 1:
@@ -114,6 +129,20 @@ class RuntimeBudget:
             or not 0 <= self.context_output_reserve_tokens < self.max_context_tokens
         ):
             raise ValueError("context token budget and output reserve are invalid")
+        if not MIN_OUTPUT_TOKENS <= self.max_output_tokens <= MAX_OUTPUT_TOKENS:
+            raise ValueError(
+                f"max_output_tokens must be between {MIN_OUTPUT_TOKENS} and {MAX_OUTPUT_TOKENS}"
+            )
+        if not 0 <= self.max_continuations <= MAX_CONTINUATIONS_CEILING:
+            raise ValueError(f"max_continuations must be between 0 and {MAX_CONTINUATIONS_CEILING}")
+        # Context admission must leave room for a full-length reply. Only the default reserve is
+        # raised automatically; a reserve the caller set explicitly is respected and validated.
+        if (
+            self.context_output_reserve_tokens == DEFAULT_CONTEXT_OUTPUT_RESERVE_TOKENS
+            and self.context_output_reserve_tokens < self.max_output_tokens
+            and self.max_output_tokens < self.max_context_tokens
+        ):
+            object.__setattr__(self, "context_output_reserve_tokens", self.max_output_tokens)
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,6 +329,8 @@ class AgentRuntime:
         content = ""
         structured_output: object | None = None
         structured_retries = 0
+        continuations = 0
+        continuation_text = ""
         tool_definitions = tuple(self._tools.definitions())
         requirements = self._provider_requirements(
             history,
@@ -343,7 +374,9 @@ class AgentRuntime:
                         usage,
                     )
                 remaining_tokens = max(1, self._budget.max_tokens - usage.total_tokens)
-                provider_kwargs: dict[str, Any] = {"max_tokens": min(4096, remaining_tokens)}
+                provider_kwargs: dict[str, Any] = {
+                    "max_tokens": min(self._budget.max_output_tokens, remaining_tokens)
+                }
                 if response_contract is not None:
                     provider_kwargs["response_contract"] = response_contract
                 if inspect.getattr_static(self._model, "routes_capabilities", False) is True:
@@ -462,6 +495,47 @@ class AgentRuntime:
                 provider_reason = self._normalize_provider_stop_reason(
                     provider_stop_reason, bool(tool_calls)
                 )
+                if (
+                    provider_reason is StopReason.PROVIDER_LENGTH_LIMIT
+                    and response_content
+                    and not has_tool_calls
+                    and response_contract is None
+                ):
+                    # The provider cut a plain-text reply at the output cap. Keep what it wrote
+                    # and ask it to continue, within every existing budget. A reply that carries
+                    # tool calls is never continued: its arguments may be cut mid-JSON.
+                    stitched = join_continuation(continuation_text, response_content)
+                    # Only the genuinely new text goes to the browser. The model repeated the last
+                    # words so the join could find the seam; showing them again would duplicate
+                    # text on screen. ``stitched`` always extends ``continuation_text``.
+                    new_text = stitched[len(continuation_text) :]
+                    continuation_text = stitched
+                    content = continuation_text
+                    if new_text:
+                        await self._emit(AgentEventKind.TEXT_DELTA, iterations, {"text": new_text})
+                    can_continue = (
+                        continuations < self._budget.max_continuations
+                        and iterations < self._budget.max_iterations
+                        and usage.total_tokens < self._budget.max_tokens
+                        and not self._expired(started_at)
+                    )
+                    if can_continue:
+                        continuations += 1
+                        history.append(Message(Role.ASSISTANT, response_content))
+                        history.append(
+                            Message(
+                                Role.USER, continue_instruction(tail_for_overlap(continuation_text))
+                            )
+                        )
+                        continue
+                    return await self._stop(
+                        StopReason.PROVIDER_LENGTH_LIMIT,
+                        content,
+                        iterations,
+                        calls,
+                        usage,
+                        f"provider_stop_reason:{provider_reason.value}",
+                    )
                 if provider_reason not in (None, StopReason.COMPLETED):
                     return await self._stop(
                         provider_reason,
@@ -474,7 +548,7 @@ class AgentRuntime:
                 if response_content and response_contract is None:
                     # Preserve the provider draft before optional reflection so a durable
                     # monetary failure can stop with the best already-produced answer.
-                    content = response_content
+                    content = join_continuation(continuation_text, response_content)
                 if response_content and (
                     not tool_calls and response_contract is None and self._reflection_policy.enabled
                 ):
@@ -534,14 +608,20 @@ class AgentRuntime:
                             f"structured_output_invalid:{error.code}",
                         )
                 if response_content and (response_contract is None or not tool_calls):
-                    content = response_content
+                    final_text = join_continuation(continuation_text, response_content)
+                    # Only the genuinely new text is streamed: the model repeated the last words
+                    # of an earlier piece so the join could find the seam, and the browser has
+                    # already shown them. With nothing continued this is exactly the old behaviour.
+                    shown = final_text[len(continuation_text) :]
+                    content = final_text
                     # Text accompanying tool calls is compliant progress, not the final answer.
                     event_kind = (
                         AgentEventKind.MODEL_PROGRESS
                         if has_tool_calls
                         else AgentEventKind.TEXT_DELTA
                     )
-                    await self._emit(event_kind, iterations, {"text": response_content})
+                    if shown:
+                        await self._emit(event_kind, iterations, {"text": shown})
                 if usage.total_tokens > self._budget.max_tokens:
                     return await self._finalize(
                         StopReason.TOKEN_BUDGET_EXHAUSTED,
