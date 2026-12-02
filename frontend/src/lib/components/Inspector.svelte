@@ -10,6 +10,9 @@
   const tabs: InspectorTab[] = ['run','agents','evidence','context','logs'];
   let verifierOk = $derived(message?.verifier?.supported !== false && !message?.verifier?.unsupported_claims?.length);
   let runLive = $derived(message?.status === 'streaming');
+  // Changes when the streamed run starts, finishes or fails, so the persisted timeline is read again
+  // at those moments. (Without it the Run tab kept saying "Running" for a run that had finished.)
+  let refreshKey = $derived(`${message?.status ?? ''}:${message?.run_id ?? ''}`);
   let effectiveRunId = $state('');
   let contextManifestError = $state('');
   let contextManifestLoading = $state(false);
@@ -50,7 +53,7 @@
   <div class="tabs" role="tablist" aria-label="Inspector views">{#each tabs as tab}<button id={`inspector-tab-${tab}`} aria-controls={`inspector-panel-${tab}`} role="tab" aria-selected={active === tab} onclick={() => onTab(tab)}>{tab[0].toUpperCase()+tab.slice(1)}</button>{/each}</div>
   <div class="inspector-content" id={`inspector-panel-${active}`} role="tabpanel" aria-labelledby={`inspector-tab-${active}`}>
   {#if active === 'run'}
-    <RunTimeline {conversationId} {onFork} />
+    <RunTimeline {conversationId} {onFork} {refreshKey} />
     <hr class="my-4 border-[var(--border)]" />
     <p class="section-label">Current run</p><div class="stat-grid"><div><span>Latency</span><strong>{stats.latency}</strong></div><div><span>Tokens</span><strong>{stats.tokens}</strong></div><div><span>Tools</span><strong>{stats.tools}</strong></div><div><span>Iterations</span><strong>{stats.iterations}</strong></div>{#if stats.cost}<div><span>Cost</span><strong class="text-[var(--accent)]">{stats.cost}</strong></div>{/if}</div>
   {:else if active === 'agents'}

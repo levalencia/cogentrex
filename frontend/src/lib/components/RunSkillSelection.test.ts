@@ -157,3 +157,30 @@ describe('RunSkillSelection', () => {
     expect(await screen.findByRole('region', { name: 'Skills used' })).toBeTruthy();
   });
 });
+
+describe('RunSkillSelection: malformed answers never crash the Run tab', () => {
+  it.each([
+    ['no lists at all', { run_id: 'r1', summary: 'only a summary' }],
+    ['selected is null', { run_id: 'r1', summary: 's', selected: null, rejected: [] }],
+    ['rejected is a string', { run_id: 'r1', summary: 's', selected: [], rejected: 'nope' }],
+    ['an empty object', {}],
+  ])('renders without throwing when the answer has %s', async (_label, body) => {
+    api.getRunSkillSelection.mockResolvedValue(body as never);
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.error);
+    window.addEventListener('error', onError);
+
+    mount();
+    await new Promise((r) => setTimeout(r, 30));
+
+    window.removeEventListener('error', onError);
+    expect(errors).toEqual([]);
+  });
+
+  it('shows the summary when there is one, even if the lists are missing', async () => {
+    api.getRunSkillSelection.mockResolvedValue({ run_id: 'r1', summary: 'only a summary' } as never);
+    mount();
+
+    expect(await screen.findByText('only a summary')).toBeTruthy();
+  });
+});
