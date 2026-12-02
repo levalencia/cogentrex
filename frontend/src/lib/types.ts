@@ -40,6 +40,6 @@ export interface Message {
   status?: 'streaming' | 'completed' | 'failed'; elapsed_ms?: number;
 }
 export interface RunStats { latency: string; tokens: string; tools: number; iterations: number; cost?: string }
-export interface LogEntry { ts?: string; level?: string; event?: string; data?: Record<string, unknown> }
+export interface LogEntry { ts?: string; level?: string; event?: string; iteration?: number; run_id?: string; data?: Record<string, unknown> }
 export interface Conversation { id: string; title: string; created_at: string; message_count?: number }
 export type InspectorTab = 'run' | 'agents' | 'evidence' | 'context' | 'logs';

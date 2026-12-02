@@ -32,15 +32,26 @@ class OwnerLogBuffer:
         level: str,
         event: str,
         data: dict[str, Any],
+        iteration: int | None = None,
+        run_id: str | None = None,
     ) -> None:
-        """Append already-redacted data without retaining caller-owned mutable values."""
-        entry = {
+        """Append already-redacted data without retaining caller-owned mutable values.
+
+        ``iteration`` and ``run_id`` are optional top-level fields so a reader can place an entry
+        in a run without digging through ``data``. They are omitted when not given, so entries
+        from other callers keep their original shape.
+        """
+        entry: dict[str, Any] = {
             "ts": time.strftime("%H:%M:%S"),
             "level": level,
             "event": event,
             "owner_id": owner_id,
             "data": copy.deepcopy(data),
         }
+        if iteration is not None:
+            entry["iteration"] = iteration
+        if run_id is not None:
+            entry["run_id"] = run_id
         self._entries.append(entry)
         for subscriber in tuple(self._subscribers):
             if subscriber.include_all or subscriber.owner_id == owner_id:

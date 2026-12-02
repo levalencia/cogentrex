@@ -312,11 +312,16 @@ async def test_reported_cache_usage_is_safe_persisted_and_traced_but_absence_is_
 
     response = next(event for event in repository.events if event["kind"] == "model_response")
     stopped = next(event for event in repository.events if event["kind"] == "run_stopped")
+    # The model call's measured duration is persisted alongside the cache usage (it is wall-clock
+    # time, so only its presence and sign are asserted); nothing else may appear.
+    duration = response["data"].pop("duration_ms")
+    assert duration >= 0
     assert response["data"] == {
         "cache_read_input_tokens": 7,
         "cache_write_input_tokens": 0,
     }
     assert "cache_read_input_tokens" not in stopped["data"]
+    assert "duration_ms" not in stopped["data"]
     model_span = next(span for span in tracer.spans if span.name == "chat claude-sonnet-4-20250514")
     assert model_span.attributes["gen_ai.usage.cache_read_input_tokens"] == 7
     assert model_span.attributes["gen_ai.usage.cache_write_input_tokens"] == 0

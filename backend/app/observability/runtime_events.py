@@ -56,6 +56,26 @@ def _plain_json(value: Any) -> Any:
     return str(value)
 
 
+# Event kinds that mean something was refused or blocked: worth a warning in the live log.
+_WARNING_KINDS = frozenset(
+    {
+        AgentEventKind.BUDGET_BLOCKED,
+        AgentEventKind.PROVIDER_CAPABILITY_REJECTED,
+        AgentEventKind.STRUCTURED_OUTPUT_REJECTED,
+        AgentEventKind.TOOL_DENIED,
+    }
+)
+
+
+def _log_level(kind: AgentEventKind, data: dict[str, Any]) -> str:
+    """info for normal progress, warn for a refusal, error for a run that stopped on a failure."""
+    if kind is AgentEventKind.RUN_STOPPED and data.get("error"):
+        return "error"
+    if kind in _WARNING_KINDS:
+        return "warn"
+    return "info"
+
+
 class CompositeEventSink:
     """Map runtime events to metrics, spans, safe logs, persistence, and another sink."""
 
@@ -314,7 +334,11 @@ class CompositeEventSink:
                 self._model_span.attributes["gen_ai.usage.cache_write_input_tokens"] = (
                     event.usage.cache_write_input_tokens
                 )
-            duration = round((now - self._model_span.start_time) * 1000, 3)
+            duration = max(0.0, round((now - self._model_span.start_time) * 1000, 3))
+            # The same measurement OpenTelemetry gets is persisted, so the timeline can draw the
+            # real length of the model call instead of the gap to the next event.
+            safe_data["duration_ms"] = duration
+            common_log["data"] = safe_data
             metrics.record_llm_call(self.model, event.usage.total_tokens, duration)
             self._finish(self._model_span)
             self._model_span = None
@@ -352,7 +376,9 @@ class CompositeEventSink:
                         "logfire.msg": f"running tool: {name}",
                     },
                 )
-            duration = round((now - span.start_time) * 1000, 3)
+            duration = max(0.0, round((now - span.start_time) * 1000, 3))
+            safe_data["duration_ms"] = duration
+            common_log["data"] = safe_data
             metrics.record_tool_call(name, duration)
             span.attributes["tool.success"] = True
             self._finish(span)
@@ -398,11 +424,15 @@ class CompositeEventSink:
             self._run = None
 
         self.logger.info("runtime_event", **common_log)
+        # The entry is named after the event kind so the Logs tab can tell a model response from a
+        # policy decision. (It used to be one fixed name for all 25 kinds.)
         self.log_buffer.append(
             owner_id=self.user_id,
-            level="info",
-            event="runtime_event",
+            level=_log_level(event.kind, safe_data),
+            event=event.kind.value,
             data=common_log,
+            iteration=event.iteration,
+            run_id=self.run_id,
         )
         if self.repository is not None:
             try:
