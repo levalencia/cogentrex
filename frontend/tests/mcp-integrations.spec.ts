@@ -6,6 +6,8 @@ const json = (route: Route, body: unknown, status = 200) => route.fulfill({ stat
 
 async function mockSettingsBase(page: Page) {
   await page.addInitScript(() => localStorage.setItem('cogentrex_token', 'test-token'));
+  // the settings page now loads the project list for its switcher
+  await page.route('**/api/projects', route => json(route, { items: [{ project_id: 'default', is_default: true, enabled_skills: 0, created_at: null }] }));
   await page.route('**/api/projects/default/instructions', route => json(route, []));
   await page.route('**/api/skills/catalog?**', route => json(route, []));
   await page.route('**/api/capabilities/search', route => json(route, []));

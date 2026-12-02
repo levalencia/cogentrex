@@ -34,6 +34,7 @@ from sqlalchemy import (
     func,
     select,
     text,
+    true,
     update,
 )
 from sqlalchemy.engine import make_url
@@ -942,6 +943,30 @@ class SkillReferenceRow(Base):
     byte_count: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class SkillEmbeddingRow(Base):
+    """One embedding vector per skill revision per embedding model (see migration 20260930_30)."""
+
+    __tablename__ = "skill_embeddings"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["revision_id", "owner_id"],
+            ["skill_revisions.id", "skill_revisions.owner_id"],
+            ondelete="CASCADE",
+            name="fk_skill_embedding_revision_owner",
+        ),
+        CheckConstraint("dimensions >= 1", name="ck_skill_embedding_dimensions"),
+        Index("ix_skill_embeddings_owner_model", "owner_id", "model"),
+    )
+    revision_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), primary_key=True)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding_json: Mapped[str] = mapped_column(Text, nullable=False)
+    # Hash of the exact text that was embedded; a different hash means the vector is stale.
+    text_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ProjectSkillPinRow(Base):
     # Project pin supporting visible Cogentrex-owned revisions.
     __tablename__ = "project_skill_pins"
@@ -964,6 +989,9 @@ class ProjectSkillPinRow(Base):
     revision_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     revision_owner_id: Mapped[str] = mapped_column(String(255), nullable=False)
     enabled: Mapped[bool] = mapped_column(nullable=False, default=False)
+    # "Always include" (a pin scores +10,000 in the selector). Separate from `enabled`, which only
+    # makes the skill a candidate ranked by relevance. Existing rows were backfilled to True.
+    pinned: Mapped[bool] = mapped_column(nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -1087,6 +1115,8 @@ class ProjectSkillBindingRow(Base):
     package_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     revision_id: Mapped[str] = mapped_column(String(36), nullable=False)
     enabled: Mapped[bool] = mapped_column(nullable=False, default=True)
+    # See ProjectSkillPinRow.pinned: "always include", separate from merely enabled.
+    pinned: Mapped[bool] = mapped_column(nullable=False, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -1217,8 +1247,8 @@ class DatabaseStore:
                 revisions = tuple(result.scalars())
             except Exception as exc:
                 raise RuntimeError("database schema is not managed by Alembic") from exc
-        if revisions != ("20260930_28",):
-            raise RuntimeError("database schema is not at expected Alembic head 20260930_28")
+        if revisions != ("20260930_30",):
+            raise RuntimeError("database schema is not at expected Alembic head 20260930_30")
         logger.info("database_schema_verified", alembic_revision=revisions[0])
 
     @property

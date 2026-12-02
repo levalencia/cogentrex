@@ -356,6 +356,88 @@ async def get_run_effective_context(
     }
 
 
+@router.get("/{run_id}/skill-selection")
+async def get_run_skill_selection(
+    run_id: str,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+) -> dict[str, Any]:
+    """Why each skill was, or was not, used for one run.
+
+    Reads the run's stored context snapshot and adds how many skills were enabled in the run's
+    project, so an empty result is explained ("no skills are enabled") instead of silent. Metadata
+    only: never a skill body.
+    """
+    await _rate_limit(request, user)
+    run = await _repository(request).get(user["user_id"], run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    flags = await request.app.state.skill_repository.list_enabled_flags(
+        owner_id=user["user_id"], project_id=run.project_id
+    )
+    enabled = len(flags)
+    snapshot = await request.app.state.context_snapshots.get(
+        owner_id=user["user_id"], project_id=run.project_id, run_id=run_id
+    )
+    if snapshot is None:
+        return {
+            "run_id": run_id,
+            "project_id": run.project_id,
+            "enabled_skills": enabled,
+            "snapshot_available": False,
+            "selected": [],
+            "rejected": [],
+            "summary": (
+                f"Skill selection was not recorded for this run ({enabled} skill"
+                f"{'' if enabled == 1 else 's'} enabled in project '{run.project_id}')."
+            ),
+        }
+
+    def how(reasons: tuple[str, ...]) -> str:
+        if "user_selected" in reasons:
+            return "chosen"
+        if "project_pin" in reasons:
+            return "pinned"
+        return "matched"
+
+    selected = [
+        {
+            "name": item.capability_id,
+            "revision_id": item.revision_id,
+            "reason": ",".join(item.reasons) or "selected",
+            "how": how(tuple(item.reasons)),
+        }
+        for item in snapshot.skill_revisions
+    ]
+    selected_ids = {item["name"] for item in selected}
+    rejected = [
+        {"name": capability_id}
+        for capability_id in snapshot.rejected_capability_ids
+        if capability_id.startswith(("cogentrex.", "owner.")) and capability_id not in selected_ids
+    ]
+    if enabled == 0:
+        summary = f"No skills are enabled for project '{run.project_id}', so none were considered."
+    elif not selected:
+        summary = (
+            f"{enabled} skill{'' if enabled == 1 else 's'} enabled in project "
+            f"'{run.project_id}', but none matched this message."
+        )
+    else:
+        summary = (
+            f"{len(selected)} of {enabled} enabled skill{'' if enabled == 1 else 's'} used in "
+            f"project '{run.project_id}'."
+        )
+    return {
+        "run_id": run_id,
+        "project_id": run.project_id,
+        "enabled_skills": enabled,
+        "snapshot_available": True,
+        "selected": selected,
+        "rejected": rejected,
+        "summary": summary,
+    }
+
+
 @router.get("/{run_id}")
 async def get_run(
     run_id: str,

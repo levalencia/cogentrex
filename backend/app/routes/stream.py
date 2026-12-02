@@ -30,6 +30,7 @@ from app.routes.chat import (
     project_tool_call,
     tenant_workspace,
 )
+from app.routes.skill_selection import SkillIds
 from app.runtime import AgentEvent, AgentEventKind, EventSink
 from app.runtime.factory import RunContext, create_chat_event_sink, create_chat_runtime
 from app.runtime.images import ImageValidationError
@@ -58,6 +59,8 @@ class StreamRequest(BaseModel):
     image: str = Field(default="", max_length=7_000_000)
     target_path: str | None = Field(default=None, max_length=1000)
     execution_mode: ExecutionMode = ExecutionMode.AUTO
+    # Skills the user picked for THIS message (see routes/skill_selection.py).
+    skill_ids: SkillIds
 
 
 class ApprovalBody(BaseModel):
@@ -153,6 +156,17 @@ async def chat_stream_real(
         raise HTTPException(
             status_code=422, detail="Message rejected by compliance policy"
         ) from exc
+    try:
+        await request.app.state.request_context_preparer.validate_forced_skills(
+            owner_id=user["user_id"],
+            project_id=body.project_id,
+            skill_ids=tuple(body.skill_ids),
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "skill_not_enabled", "message": str(exc)},
+        ) from None
     images: list[str] | None = None
     if body.image:
         try:
@@ -279,6 +293,7 @@ async def chat_stream_real(
             selection_limit=settings.skills_top_k,
             tool_budget=settings.agent_max_tool_calls,
             max_output_tokens=output_limit,
+            forced_skill_ids=tuple(body.skill_ids),
         )
         effective_context = prepared.effective_context
         skills_used = list(prepared.skills_used)
