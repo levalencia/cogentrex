@@ -518,3 +518,328 @@ async def test_the_permission_error_tells_the_model_what_to_do_next(env) -> None
     text = str(caught.value).lower()
     assert "call discover_capabilities first" in text
     assert "revision_id it returns" in text
+
+
+# ---- discover_capabilities tells the model the reference paths up front -------------------------
+#
+# Live run 16:42: the model searched, then asked for three references and guessed the paths wrong
+# three times (SkillNotFoundError). The error message rescued it, but a wasted model call (~8 s) on
+# every checklist review is avoidable: the search result should simply carry the paths.
+
+
+def _item(result, capability_id: str) -> dict:
+    return next(i for i in result["selected"] if i["capability_id"] == capability_id)
+
+
+async def test_a_discovered_skill_lists_its_reference_paths(env) -> None:
+    result = await env["tools"].discover_capabilities("guided")
+
+    assert _item(result, "owner.guided")["references"] == ["references/a.md", "references/b.md"]
+
+
+async def test_a_bundled_skill_lists_its_real_checklist(env) -> None:
+    result = await env["tools"].discover_capabilities("code review")
+
+    assert _item(result, "cogentrex.code-review")["references"] == ["references/checklist.md"]
+
+
+async def test_every_listed_path_is_actually_loadable(env) -> None:
+    """The contract: what the search advertises, the loader serves."""
+    result = await env["tools"].discover_capabilities("guided code review")
+
+    for item in result["selected"]:
+        assert item["references"], item["capability_id"]
+        for path in item["references"]:
+            loaded = await env["tools"].load_skill_reference(item["revision_id"], path)
+            assert loaded["path"] == path
+
+
+async def test_a_skill_with_no_reference_files_lists_none(env) -> None:
+    bare = await env["repo"].install(
+        owner_id="alice",
+        parsed=parse_skill_markdown(
+            b"---\nname: bare\ndescription: no files\nversion: 1.0.0\n"
+            b"tags: [x]\ntriggers: [bare]\n---\nBody.\n"
+        ),
+        source_url="https://example.test/b",
+        source_revision="b" * 40,
+        trust_state="allowlisted",
+        review_state="approved",
+    )
+    await env["repo"].bind(
+        owner_id="alice", project_id="p", package_id=bare.package_id, revision_id=bare.revision_id
+    )
+
+    result = await env["tools"].discover_capabilities("bare")
+
+    assert _item(result, "owner.bare")["references"] == []
+
+
+async def test_the_listing_never_carries_file_content(env) -> None:
+    result = await env["tools"].discover_capabilities("guided")
+
+    text = str(result)
+    assert "AAA" not in text and "BBB" not in text
+
+
+async def test_another_users_paths_are_never_advertised(env) -> None:
+    await env["repo"].install(
+        owner_id="bob",
+        parsed=parse_skill_markdown(
+            SKILL.replace(b"name: guided", b"name: bobs").replace(b"guided]", b"bobs]")
+        ),
+        source_url="https://example.test/bobs",
+        source_revision="8" * 40,
+        trust_state="allowlisted",
+        review_state="approved",
+        reference_contents={"references/a.md": "x", "references/b.md": "y"},
+    )
+
+    result = await env["tools"].discover_capabilities("bobs guided")
+
+    assert all(i["capability_id"] != "owner.bobs" for i in result["selected"] + result["rejected"])
+    assert "bobs" not in str(result)
+
+
+async def test_a_disabled_skill_advertises_nothing(env) -> None:
+    await env["repo"].bind(
+        owner_id="alice",
+        project_id="p",
+        package_id=env["mine"].package_id,
+        revision_id=env["mine"].revision_id,
+        enabled=False,
+    )
+
+    result = await env["tools"].discover_capabilities("guided")
+
+    assert "references/a.md" not in str(result) and "references/b.md" not in str(result)
+
+
+async def test_the_listing_is_capped_and_says_when_it_was(env) -> None:
+    files = {f"references/f{i:02}.md": "x" for i in range(32)}
+    lots = await env["repo"].install(
+        owner_id="alice",
+        parsed=parse_skill_markdown(
+            SKILL.replace(b"name: guided", b"name: lots")
+            .replace(b"guided]", b"lots]")
+            .replace(b"[references/a.md, references/b.md]", ("[" + ", ".join(files) + "]").encode())
+        ),
+        source_url="https://example.test/lots",
+        source_revision="7" * 40,
+        trust_state="allowlisted",
+        review_state="approved",
+        reference_contents=files,
+    )
+    await env["repo"].bind(
+        owner_id="alice", project_id="p", package_id=lots.package_id, revision_id=lots.revision_id
+    )
+
+    item = _item(await env["tools"].discover_capabilities("lots"), "owner.lots")
+
+    assert len(item["references"]) == 20
+    assert item["references_more"] == 12
+
+
+async def test_a_short_list_has_no_more_marker(env) -> None:
+    item = _item(await env["tools"].discover_capabilities("guided"), "owner.guided")
+
+    assert item.get("references_more", 0) == 0
+
+
+async def test_rejected_skills_do_not_advertise_paths_either(env) -> None:
+    result = await env["tools"].discover_capabilities("guided")
+
+    for item in result["rejected"]:
+        assert "references" not in item  # only skills the model may load carry paths
+
+
+async def test_discovery_stays_one_extra_query_not_one_per_skill(env, monkeypatch) -> None:
+    calls = {"n": 0}
+    original = env["repo"].reference_paths_for_visible
+
+    async def counting(**kwargs):
+        calls["n"] += 1
+        return await original(**kwargs)
+
+    monkeypatch.setattr(env["repo"], "reference_paths_for_visible", counting)
+
+    await env["tools"].discover_capabilities("guided code review")
+
+    assert calls["n"] == 1
+
+
+# ---- reference_paths_for_visible is safe on its own ----------------------------------------------
+#
+# Discovery only passes it skills it already selected, so those tests cannot notice if the method's
+# OWN visibility rule drifts from get_project_visible_revision. These call it directly with ids it
+# must refuse.
+
+
+async def _paths(env, ids, *, project="p", owner="alice"):
+    return await env["repo"].reference_paths_for_visible(
+        owner_id=owner, project_id=project, revision_ids=ids
+    )
+
+
+async def test_the_batch_answers_for_visible_revisions_only(env) -> None:
+    got = await _paths(env, [env["mine"].revision_id, env["review"].revision_id])
+
+    assert got == {
+        env["mine"].revision_id: ["references/a.md", "references/b.md"],
+        env["review"].revision_id: ["references/checklist.md"],
+    }
+
+
+async def test_a_revision_enabled_in_another_project_is_absent(env) -> None:
+    assert await _paths(env, [env["mine"].revision_id], project="elsewhere") == {}
+
+
+async def test_a_revision_disabled_in_the_project_is_absent(env) -> None:
+    await env["repo"].bind(
+        owner_id="alice",
+        project_id="p",
+        package_id=env["mine"].package_id,
+        revision_id=env["mine"].revision_id,
+        enabled=False,
+    )
+
+    assert await _paths(env, [env["mine"].revision_id]) == {}
+
+
+async def test_a_bundled_skill_that_was_never_enabled_here_is_absent(env) -> None:
+    other = next(
+        x for x in await BundledSkillBootstrap(env["repo"]).install() if x.name == "deploy-safety"
+    )
+
+    assert await _paths(env, [other.revision_id]) == {}
+
+
+async def test_another_owners_revision_is_absent(env) -> None:
+    theirs = await env["repo"].install(
+        owner_id="bob",
+        parsed=parse_skill_markdown(
+            SKILL.replace(b"name: guided", b"name: theirs").replace(b"guided]", b"theirs]")
+        ),
+        source_url="https://example.test/theirs",
+        source_revision="6" * 40,
+        trust_state="allowlisted",
+        review_state="approved",
+        reference_contents={"references/a.md": "x", "references/b.md": "y"},
+    )
+
+    assert await _paths(env, [theirs.revision_id]) == {}
+
+
+async def test_an_unapproved_revision_is_absent_even_when_bound(env) -> None:
+    pending = await env["repo"].install(
+        owner_id="alice",
+        parsed=parse_skill_markdown(
+            SKILL.replace(b"name: guided", b"name: waiting").replace(b"guided]", b"waiting]")
+        ),
+        source_url="https://example.test/waiting",
+        source_revision="5" * 40,
+        trust_state="allowlisted",
+        review_state="pending",
+        reference_contents={"references/a.md": "x", "references/b.md": "y"},
+    )
+    await env["repo"].bind(
+        owner_id="alice",
+        project_id="p",
+        package_id=pending.package_id,
+        revision_id=pending.revision_id,
+    )
+
+    assert await _paths(env, [pending.revision_id]) == {}
+
+
+async def test_a_mixed_batch_returns_only_the_visible_ones(env) -> None:
+    got = await _paths(env, ["no-such-revision", env["mine"].revision_id, "another-missing"])
+
+    assert list(got) == [env["mine"].revision_id]
+
+
+async def test_an_empty_batch_is_empty_and_does_not_touch_the_database(env) -> None:
+    assert await _paths(env, []) == {}
+
+
+async def test_duplicate_ids_do_not_duplicate_paths(env) -> None:
+    got = await _paths(env, [env["mine"].revision_id, env["mine"].revision_id])
+
+    assert got[env["mine"].revision_id] == ["references/a.md", "references/b.md"]
+
+
+# ---- the remaining visibility conditions, one test each ----------------------------------------
+
+
+async def test_an_untrusted_revision_is_absent_even_when_approved_and_bound(env) -> None:
+    risky = await env["repo"].install(
+        owner_id="alice",
+        parsed=parse_skill_markdown(
+            SKILL.replace(b"name: guided", b"name: risky").replace(b"guided]", b"risky]")
+        ),
+        source_url="https://example.test/risky",
+        source_revision="4" * 40,
+        trust_state="untrusted",
+        review_state="approved",
+        reference_contents={"references/a.md": "x", "references/b.md": "y"},
+    )
+    await env["repo"].bind(
+        owner_id="alice", project_id="p", package_id=risky.package_id, revision_id=risky.revision_id
+    )
+
+    assert await _paths(env, [risky.revision_id]) == {}
+
+
+async def test_a_binding_for_a_different_revision_of_the_same_skill_does_not_leak_the_old_one(
+    env,
+) -> None:
+    """The project is bound to v2. v1's paths must not be advertised just because v1 exists."""
+    v2 = await env["repo"].install(
+        owner_id="alice",
+        parsed=parse_skill_markdown(SKILL.replace(b"version: 1.0.0", b"version: 2.0.0")),
+        source_url="https://example.test/guided-v2",
+        source_revision="3" * 40,
+        trust_state="allowlisted",
+        review_state="approved",
+        reference_contents={"references/a.md": "new a", "references/b.md": "new b"},
+    )
+    await env["repo"].bind(
+        owner_id="alice", project_id="p", package_id=v2.package_id, revision_id=v2.revision_id
+    )
+
+    assert await _paths(env, [env["mine"].revision_id]) == {}
+    assert await _paths(env, [v2.revision_id]) == {
+        v2.revision_id: ["references/a.md", "references/b.md"]
+    }
+
+
+async def test_a_pin_that_is_switched_off_hides_a_bundled_skills_paths(env) -> None:
+    await env["repo"].bind(
+        owner_id="alice",
+        project_id="p",
+        package_id=env["review"].package_id,
+        revision_id=env["review"].revision_id,
+        revision_owner_id="cogentrex",
+        enabled=False,
+    )
+
+    assert await _paths(env, [env["review"].revision_id]) == {}
+
+
+async def test_a_pin_by_a_different_owner_does_not_make_a_bundled_skill_visible(env) -> None:
+    """Carol enabled it in HER project; alice must not see its paths through carol's pin."""
+    other = next(
+        x for x in await BundledSkillBootstrap(env["repo"]).install() if x.name == "deploy-safety"
+    )
+    await env["repo"].bind(
+        owner_id="carol",
+        project_id="p",
+        package_id=other.package_id,
+        revision_id=other.revision_id,
+        revision_owner_id="cogentrex",
+    )
+
+    assert await _paths(env, [other.revision_id], owner="alice") == {}
+    assert await _paths(env, [other.revision_id], owner="carol") == {
+        other.revision_id: ["references/checklist.md"]
+    }

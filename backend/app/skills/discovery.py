@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -45,6 +45,9 @@ class DiscoveryCandidate:
     package_id: str
     metadata: Mapping[str, Any]
     reasons: tuple[str, ...] = ()
+    # Reference file paths the model may load for this skill (paths only, never content). Filled in
+    # for selected candidates; empty for rejected ones, which cannot be loaded.
+    reference_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +199,22 @@ class SkillDiscoveryService:
                 match.descriptor.id, row.id, row.package_id, metadata, match.reasons
             )
 
-        chosen = tuple(candidate(item) for item in selection.selected)
+        chosen_plain = tuple(candidate(item) for item in selection.selected)
+        # One batched lookup for every selected skill, scoped by the same visibility rule as the
+        # loader, so the search never advertises a path the loader would refuse.
+        paths = (
+            await self._repository.reference_paths_for_visible(
+                owner_id=request.owner_id,
+                project_id=request.project_id,
+                revision_ids=[item.revision_id for item in chosen_plain],
+            )
+            if chosen_plain
+            else {}
+        )
+        chosen = tuple(
+            replace(item, reference_paths=tuple(paths.get(item.revision_id, ())))
+            for item in chosen_plain
+        )
         rejected = tuple(candidate(item) for item in selection.rejected)
         visible = tuple(sorted((*chosen, *rejected), key=lambda item: item.capability_id))
         available = (

@@ -12,6 +12,20 @@ from app.security.policy import RiskClass
 from app.skills.discovery import DiscoveryRequest, SkillDiscoveryService
 from app.tools.registry import SecureToolRegistry
 
+MAX_ADVERTISED_REFERENCES = 20
+
+
+def _reference_listing(paths: Sequence[str]) -> dict[str, Any]:
+    """The reference paths a model may pass to load_skill_reference, bounded.
+
+    Advertising the exact paths up front means the model does not have to guess them. A skill with
+    more than the cap lists the first ones and says how many were left out.
+    """
+    listing: dict[str, Any] = {"references": list(paths[:MAX_ADVERTISED_REFERENCES])}
+    if len(paths) > MAX_ADVERTISED_REFERENCES:
+        listing["references_more"] = len(paths) - MAX_ADVERTISED_REFERENCES
+    return listing
+
 
 class GovernedSkillDiscoveryTools:
     def __init__(
@@ -101,6 +115,7 @@ class GovernedSkillDiscoveryTools:
                     capability_id=item.capability_id,
                     revision_id=item.revision_id,
                     reasons=item.reasons,
+                    **_reference_listing(item.reference_paths),
                 )
                 for item in result.selected
             ]

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -577,6 +578,68 @@ class SkillRepository:
                     .order_by(SkillReferenceRow.path)
                 )
             )
+
+    async def reference_paths_for_visible(
+        self, *, owner_id: str, project_id: str, revision_ids: Sequence[str]
+    ) -> dict[str, list[str]]:
+        """Reference paths for several revisions at once, for the revisions visible in this project.
+
+        One query for the whole batch, so a search that returns ten skills costs one lookup, not
+        ten. Only revisions that ``get_project_visible_revision`` would accept appear in the
+        answer; every other id is absent. Paths only, never content, sorted per revision.
+        """
+        wanted = list(dict.fromkeys(revision_ids))
+        if not wanted:
+            return {}
+        async with self._sessions() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        SkillRevisionRow.id, SkillRevisionRow.owner_id, SkillRevisionRow.package_id
+                    ).where(
+                        SkillRevisionRow.id.in_(wanted),
+                        SkillRevisionRow.review_state == "approved",
+                        SkillRevisionRow.trust_state.in_(("allowlisted", "verified")),
+                    )
+                )
+            ).all()
+            visible: list[str] = []
+            for revision_id, revision_owner, package_id in rows:
+                if revision_owner == owner_id:
+                    binding = await session.get(
+                        ProjectSkillBindingRow, (owner_id, project_id, package_id)
+                    )
+                    ok = (
+                        binding is not None
+                        and binding.enabled
+                        and binding.revision_id == revision_id
+                    )
+                else:
+                    pin = await session.get(ProjectSkillPinRow, (owner_id, project_id, revision_id))
+                    # The owner comparison repeats what the composite foreign key
+                    # (revision_id, revision_owner_id) already guarantees. Kept on purpose, as in
+                    # get_project_visible_revision, so it stays safe if the constraint is loosened.
+                    ok = pin is not None and pin.enabled and pin.revision_owner_id == revision_owner
+                if ok:
+                    visible.append(revision_id)
+            if not visible:
+                return {}
+            paths = (
+                await session.execute(
+                    select(SkillReferenceRow.revision_id, SkillReferenceRow.path)
+                    .join(
+                        SkillRevisionRow,
+                        (SkillReferenceRow.revision_id == SkillRevisionRow.id)
+                        & (SkillReferenceRow.owner_id == SkillRevisionRow.owner_id),
+                    )
+                    .where(SkillReferenceRow.revision_id.in_(visible))
+                    .order_by(SkillReferenceRow.revision_id, SkillReferenceRow.path)
+                )
+            ).all()
+        result: dict[str, list[str]] = {revision_id: [] for revision_id in visible}
+        for revision_id, path in paths:
+            result[revision_id].append(path)
+        return result
 
     async def list_bound(self, *, owner_id: str, project_id: str) -> list[SkillRevisionRow]:
         async with self._sessions() as session:
