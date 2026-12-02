@@ -2,6 +2,7 @@
   import { Sparkles } from 'lucide-svelte';
   import type { ExecutionMode } from '$lib/types';
   import SkillPicker from '$lib/components/SkillPicker.svelte';
+  import ProjectChip from '$lib/components/ProjectChip.svelte';
 
   let {
     onSend = (_msg: string, _image?: string, _skillIds?: string[]) => {},
@@ -10,6 +11,7 @@
     streaming = false,
     executionMode = $bindable<ExecutionMode>('auto'),
     projectId = 'default',
+    onProjectChange = (_projectId: string) => {},
   }: {
     onSend?: (msg: string, image?: string, skillIds?: string[]) => void;
     onCancel?: () => void;
@@ -17,6 +19,7 @@
     streaming?: boolean;
     executionMode?: ExecutionMode;
     projectId?: string;
+    onProjectChange?: (projectId: string) => void;
   } = $props();
 
   // Skills the user chose for the NEXT message only. They belong to a project, so changing the
@@ -57,9 +60,8 @@
     {/each}
   </fieldset>
   {#if preview}<div class="preview"><img src={preview} alt="Selected upload"><button aria-label="Remove image" onclick={() => { preview = ''; image = ''; }}>×</button></div>{/if}
-  <div class="composer">
-    <textarea bind:this={textarea} bind:value={text} onkeydown={keydown} oninput={resize} rows="1" placeholder="Ask about a run, test a prompt, or investigate a failure…" aria-label="Message" {disabled}></textarea>
-    <input bind:this={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onchange={file} hidden>
+  <div class="composer-tools" role="group" aria-label="Context for this message">
+    <ProjectChip value={projectId} onChange={onProjectChange} disabled={disabled || streaming} />
     <button
       type="button"
       class="skills-chip"
@@ -72,6 +74,10 @@
       <Sparkles size={14} aria-hidden="true" />
       <span>Skills{chosenSkills.length > 0 ? ` (${chosenSkills.length})` : ''}</span>
     </button>
+  </div>
+  <div class="composer">
+    <textarea bind:this={textarea} bind:value={text} onkeydown={keydown} oninput={resize} rows="1" placeholder="Ask about a run, test a prompt, or investigate a failure…" aria-label="Message" {disabled}></textarea>
+    <input bind:this={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onchange={file} hidden>
     <button class="icon-button" aria-label="Attach image" onclick={() => picker.click()} disabled={disabled} title="Attach image">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.6 12 21a6 6 0 0 1-8.5-8.5l10-10a4 4 0 1 1 5.7 5.7l-10 10a2 2 0 0 1-2.9-2.8l9.3-9.3"/></svg>
     </button>
@@ -100,6 +106,7 @@
   .execution-mode input { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .execution-mode label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .execution-mode label:has(input:disabled) { cursor: not-allowed; opacity: .55; }
+  .composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 .5rem; }
   .skills-chip { display: inline-flex; align-items: center; gap: .35rem; min-height: 40px; padding: .4rem .75rem; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--muted); font-size: .76rem; font-weight: 700; cursor: pointer; }
   .skills-chip.active { border-color: var(--accent); background: var(--accent-glow); color: var(--accent); }
   .skills-chip:disabled { cursor: not-allowed; opacity: .55; }

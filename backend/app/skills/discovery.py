@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -14,7 +14,7 @@ from app.capabilities.selector import SelectionRequest, select_capabilities
 from app.skills.bundled import COGENTREX_OWNER_ID
 from app.skills.catalog import ExternalSkillMetadata, SkillCatalogProvider
 from app.skills.parser import parse_skill_markdown
-from app.skills.persistence import SkillRepository
+from app.skills.persistence import SkillNotFoundError, SkillRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +45,9 @@ class DiscoveryCandidate:
     package_id: str
     metadata: Mapping[str, Any]
     reasons: tuple[str, ...] = ()
+    # Reference file paths the model may load for this skill (paths only, never content). Filled in
+    # for selected candidates; empty for rejected ones, which cannot be loaded.
+    reference_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +80,28 @@ class LoadedReference:
     content: str
     content_hash: str
     byte_count: int
+
+
+MAX_LISTED_PATHS = 20
+MAX_ECHOED_PATH = 120
+
+
+def _reference_miss_message(requested: str, available: list[str]) -> str:
+    """A bounded, model-readable explanation of a missing reference."""
+    shown = requested if len(requested) <= MAX_ECHOED_PATH else requested[:MAX_ECHOED_PATH] + "..."
+    if not available:
+        return (
+            f"reference '{shown}' not found: this skill has no reference files. "
+            "Answer from the skill instructions you already have."
+        )
+    listed = ", ".join(available[:MAX_LISTED_PATHS])
+    more = len(available) - MAX_LISTED_PATHS
+    suffix = f" (and {more} more)" if more > 0 else ""
+    return (
+        f"reference '{shown}' not found for this skill. "
+        f"Available reference paths: {listed}{suffix}. "
+        "Call load_skill_reference again with one of these exact paths."
+    )
 
 
 class SkillDiscoveryService:
@@ -174,7 +199,22 @@ class SkillDiscoveryService:
                 match.descriptor.id, row.id, row.package_id, metadata, match.reasons
             )
 
-        chosen = tuple(candidate(item) for item in selection.selected)
+        chosen_plain = tuple(candidate(item) for item in selection.selected)
+        # One batched lookup for every selected skill, scoped by the same visibility rule as the
+        # loader, so the search never advertises a path the loader would refuse.
+        paths = (
+            await self._repository.reference_paths_for_visible(
+                owner_id=request.owner_id,
+                project_id=request.project_id,
+                revision_ids=[item.revision_id for item in chosen_plain],
+            )
+            if chosen_plain
+            else {}
+        )
+        chosen = tuple(
+            replace(item, reference_paths=tuple(paths.get(item.revision_id, ())))
+            for item in chosen_plain
+        )
         rejected = tuple(candidate(item) for item in selection.rejected)
         visible = tuple(sorted((*chosen, *rejected), key=lambda item: item.capability_id))
         available = (
@@ -221,13 +261,22 @@ class SkillDiscoveryService:
         prefix = "cogentrex" if revision.owner_id == COGENTREX_OWNER_ID else "owner"
         if f"{prefix}.{parsed.name}" in disabled_ids:
             raise PermissionError("skill is disabled in the current scope")
-        row = await self._repository.get_reference(
-            owner_id=owner_id,
-            project_id=project_id,
-            revision_id=revision_id,
-            path=path,
-            max_bytes=max_bytes,
-        )
+        try:
+            row = await self._repository.get_reference(
+                owner_id=owner_id,
+                project_id=project_id,
+                revision_id=revision_id,
+                path=path,
+                max_bytes=max_bytes,
+            )
+        except SkillNotFoundError as exc:
+            # The model asked for a path that does not exist. Say which paths DO exist, so it can
+            # correct itself in one step instead of giving up. Scoped by the same visibility check
+            # as the lookup above, paths only, bounded.
+            available = await self._repository.visible_reference_paths(
+                owner_id=owner_id, project_id=project_id, revision_id=revision_id
+            )
+            raise SkillNotFoundError(_reference_miss_message(path, available)) from exc
         return LoadedReference(
             row.revision_id, row.path, row.content, row.content_hash, row.byte_count
         )

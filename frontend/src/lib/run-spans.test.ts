@@ -342,3 +342,87 @@ describe('axisTicks', () => {
     }
   });
 });
+
+describe('a model call that writes the final answer', () => {
+  const build = (events: TimelineEvent[]) => find(buildSpanTree(events).roots, (n) => n.kind === 'model');
+
+  it('says it wrote the answer, and that its time includes streaming it', () => {
+    reset();
+    const model = build([
+      ev('run_started', 0, 0),
+      ev('iteration_started', 10, 1),
+      ev('model_response', 37800, 1, { provider_stop_reason: 'end_turn', duration_ms: 37784 }),
+      ev('text_delta', 37801, 1),
+      ev('run_stopped', 37810, 1, { reason: 'completed' }),
+    ]);
+
+    expect(model?.subtitle).toBe('final answer · duration includes streaming it');
+  });
+
+  it('keeps the plain stop reason for a call that asks for a tool', () => {
+    reset();
+    const model = build([
+      ev('iteration_started', 10, 1),
+      ev('model_response', 1500, 1, { provider_stop_reason: 'tool_use', duration_ms: 1490 }),
+      ev('text_delta', 1501, 1),
+    ]);
+
+    expect(model?.subtitle).toBe('stopped: tool_use');
+  });
+
+  it('does not claim a final answer when no text was written', () => {
+    reset();
+    const model = build([
+      ev('iteration_started', 10, 1),
+      ev('model_response', 900, 1, { provider_stop_reason: 'end_turn', duration_ms: 890 }),
+    ]);
+
+    expect(model?.subtitle).toBe('stopped: end_turn');
+  });
+
+  it('does not label a fast final answer as slow or streamed (the note is about content, not speed)', () => {
+    reset();
+    const model = build([
+      ev('iteration_started', 10, 1),
+      ev('model_response', 900, 1, { provider_stop_reason: 'end_turn', duration_ms: 890 }),
+      ev('text_delta', 901, 1),
+    ]);
+
+    expect(model?.subtitle).toBe('final answer · duration includes streaming it');
+  });
+
+  it('only counts text written in the SAME iteration', () => {
+    reset();
+    const model = build([
+      ev('iteration_started', 10, 1),
+      ev('model_response', 900, 1, { provider_stop_reason: 'end_turn', duration_ms: 890 }),
+      ev('iteration_started', 950, 2),
+      ev('text_delta', 960, 2),
+    ]);
+
+    expect(model?.subtitle).toBe('stopped: end_turn');
+  });
+
+  it('a max_tokens stop is still an error and keeps its reason', () => {
+    reset();
+    const model = build([
+      ev('iteration_started', 10, 1),
+      ev('model_response', 900, 1, { provider_stop_reason: 'max_tokens', duration_ms: 890 }),
+      ev('text_delta', 901, 1),
+    ]);
+
+    expect(model?.status).toBe('error');
+    expect(model?.subtitle).toBe('stopped: max_tokens');
+  });
+
+  it('a text delta that arrives BEFORE the model response still counts (streaming order)', () => {
+    reset();
+    const model = build([
+      ev('iteration_started', 10, 1),
+      ev('text_delta', 500, 1),
+      ev('model_response', 900, 1, { provider_stop_reason: 'end_turn', duration_ms: 890 }),
+    ]);
+
+    expect(model?.subtitle).toBe('final answer · duration includes streaming it');
+  });
+});
