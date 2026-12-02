@@ -1,13 +1,25 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const skillsApi = vi.hoisted(() => ({ searchProjectSkills: vi.fn() }));
+const projectsApi = vi.hoisted(() => ({ listProjects: vi.fn() }));
+vi.mock('$lib/projects', async (importOriginal) => {
+  const real = await importOriginal<typeof import('$lib/projects')>();
+  return { ...real, ...projectsApi };
+});
 vi.mock('$lib/skills', async (importOriginal) => {
   const real = await importOriginal<typeof import('$lib/skills')>();
   return { ...real, ...skillsApi };
 });
 import ChatInput from './ChatInput.svelte';
 
+beforeEach(() => {
+  projectsApi.listProjects.mockReset();
+  projectsApi.listProjects.mockResolvedValue([
+    { project_id: 'default', is_default: true, enabled_skills: 0, created_at: null },
+    { project_id: 'alpha', is_default: false, enabled_skills: 2, created_at: 'x' },
+  ]);
+});
 afterEach(() => {
   cleanup();
   skillsApi.searchProjectSkills.mockReset();
@@ -162,6 +174,47 @@ describe('ChatInput skill chip', () => {
     await fireEvent.click(screen.getByRole('button', { name: /Use 1 skill/ }));
 
     await view.rerender({ projectId: 'other' });
+
+    expect(screen.getByRole('button', { name: 'Skills' })).toBeTruthy();
+  });
+});
+
+describe('ChatInput project chip', () => {
+  it('shows which project this chat uses, next to the Skills chip', () => {
+    render(ChatInput, { props: { projectId: 'alpha' } });
+
+    const select = screen.getByRole('combobox', { name: 'Project for this chat' }) as HTMLSelectElement;
+    expect(select.value).toBe('alpha');
+  });
+
+  it('asks the page to switch when another project is picked', async () => {
+    const onProjectChange = vi.fn();
+    render(ChatInput, { props: { projectId: 'default', onProjectChange } });
+    await screen.findByRole('option', { name: /alpha/ });
+
+    await fireEvent.change(screen.getByRole('combobox', { name: 'Project for this chat' }), {
+      target: { value: 'alpha' },
+    });
+
+    expect(onProjectChange).toHaveBeenCalledWith('alpha');
+  });
+
+  it('is locked while a response is streaming', () => {
+    render(ChatInput, { props: { projectId: 'default', streaming: true } });
+
+    expect((screen.getByRole('combobox', { name: 'Project for this chat' }) as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  it('switching project drops the skills chosen for the old project', async () => {
+    skillsApi.searchProjectSkills.mockResolvedValue(found);
+    const view = render(ChatInput, { props: { projectId: 'default' } });
+    await openPicker();
+    await searchFor('review');
+    await fireEvent.click(await screen.findByRole('checkbox', { name: 'Use code-review' }));
+    await fireEvent.click(screen.getByRole('button', { name: /Use 1 skill/ }));
+    expect(screen.getByRole('button', { name: 'Skills (1)' })).toBeTruthy();
+
+    await view.rerender({ projectId: 'alpha' });
 
     expect(screen.getByRole('button', { name: 'Skills' })).toBeTruthy();
   });
