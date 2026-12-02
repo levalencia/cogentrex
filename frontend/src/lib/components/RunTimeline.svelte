@@ -6,7 +6,7 @@
  import RunTimelineView from './RunTimelineView.svelte';
  import RunWaterfall from './RunWaterfall.svelte';
  import { isAdmin as currentUserIsAdmin } from '$lib/auth';
- let { conversationId, onFork = (_id: string) => {} }: { conversationId: string; onFork?: (id: string) => void } = $props();
+ let { conversationId, refreshKey = '', onFork = (_id: string) => {} }: { conversationId: string; refreshKey?: string; onFork?: (id: string) => void } = $props();
  let expanded = $state(false);
  let partial = $state(false);
  const admin = currentUserIsAdmin();
@@ -15,7 +15,25 @@
  async function select(id: string) { loading=true; error=''; try { const [run, paged] = await Promise.all([getRun(id), getRunEventsPaged(id)]); selected=run; events=paged.items; partial=!paged.complete; comparison=null; } catch(e){error=e instanceof Error?e.message:'Run unavailable'} finally{loading=false} }
  async function refresh() { if(!conversationId){runs=[];selected=null;return} loading=true; try { const listedRuns=await listRuns({conversationId}); const latestRootId=listedRuns[0]?rootRunId(listedRuns[0]):''; runs=listedRuns.filter(run=>!run.parent_run_id); if(latestRootId&&!runs.some(run=>run.run_id===latestRootId)) runs=[await getRun(latestRootId),...runs]; if(latestRootId) await select(latestRootId); else selected=null; } catch(e){error=e instanceof Error?e.message:'Runs unavailable'} finally{loading=false} }
  async function compare(){if(!selected||!compareId)return;try{comparison=await compareRuns(selected.run_id,compareId)}catch(e){error=e instanceof Error?e.message:'Comparison failed'}}
- $effect(()=>{conversationId; void refresh()});
+ // A run is read when the chat changes AND whenever the chat says the run changed (`refreshKey`),
+ // so a run that finishes while this tab is open is re-read and no longer shows "Running".
+ $effect(()=>{conversationId; refreshKey; void refresh()});
+ // Safety net for a change the chat did not announce (another tab, a reload mid-run): while the
+ // run is still running, check again every few seconds, and give up after a bounded time.
+ const POLL_MS = 3000;
+ const POLL_LIMIT_MS = 10 * 60_000;
+ // Depend on the boolean, not on `selected`: every poll replaces `selected` with a new object,
+ // and re-running this effect each time would restart the clock and defeat the time limit.
+ const isRunning = $derived((selected as Run | null)?.status === 'running');
+ $effect(()=>{
+  if (!isRunning) return;
+  const startedPolling = Date.now();
+  const timer = setInterval(() => {
+   if (Date.now() - startedPolling > POLL_LIMIT_MS) { clearInterval(timer); return; }
+   if (!loading) void refresh();
+  }, POLL_MS);
+  return () => clearInterval(timer);
+ });
 </script>
 <div class="timeline">
  <div class="toolbar"><strong>Run timeline</strong><button onclick={refresh} disabled={loading}>Reload</button></div>
