@@ -5,6 +5,10 @@
   let { runId }: { runId: string } = $props();
 
   let selection = $state<RunSkillSelection | null>(null);
+  // The lists are read through these, never directly: the server's answer is not trusted to have
+  // them (an older backend, a partial answer, a test double). A missing list means "none".
+  const selected = $derived(Array.isArray(selection?.selected) ? selection.selected : []);
+  const rejected = $derived(Array.isArray(selection?.rejected) ? selection.rejected : []);
   let loading = $state(false);
   let failed = $state(false);
   let generation = 0;
@@ -54,14 +58,14 @@
   <p class="muted">Loading skills…</p>
 {:else if failed}
   <p class="muted" role="status">Could not load which skills were used.</p>
-{:else if selection}
+{:else if selection && (selection.summary || selected.length > 0 || rejected.length > 0)}
   <section class="skills" aria-label="Skills used">
     <header><Sparkles size={14} aria-hidden="true" /><strong>Skills</strong></header>
-    <p class="summary">{selection.summary}</p>
+    {#if selection.summary}<p class="summary">{selection.summary}</p>{/if}
 
-    {#if selection.selected.length > 0}
+    {#if selected.length > 0}
       <ul>
-        {#each selection.selected as s (s.name)}
+        {#each selected as s (s.name)}
           <li>
             <span class="name">{s.name}</span>
             <span class="how" data-how={s.how}>{HOW[s.how] ?? s.how}</span>
@@ -71,11 +75,11 @@
       </ul>
     {/if}
 
-    {#if selection.rejected.length > 0}
+    {#if rejected.length > 0}
       <details>
-        <summary>Considered, not used ({selection.rejected.length})</summary>
+        <summary>Considered, not used ({rejected.length})</summary>
         <ul class="rejected">
-          {#each selection.rejected as r (r.name)}<li>{r.name}</li>{/each}
+          {#each rejected as r (r.name)}<li>{r.name}</li>{/each}
         </ul>
       </details>
     {/if}

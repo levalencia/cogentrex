@@ -302,3 +302,24 @@ test('a run longer than the page cap shows an honest partial notice', async ({ p
   await expect(note).toBeVisible();
   await expect(note).toContainText('2,000');
 });
+
+test('the Run tab stops saying Running once the persisted run has finished', async ({ page }) => {
+  // The run is "running" when the page loads and "completed" on the next read, as a real run is.
+  await open(page, { admin: false, runOverride: { status: 'running', stop_reason: null, completed_at: null, latency_ms: null } });
+  const header = page.getByRole('region', { name: 'Why the run stopped' });
+  await expect(header).toHaveAttribute('data-tone', 'running');
+  await expect(header).toContainText('Running');
+
+  await page.unroute('**/api/runs/run-tl');
+  await page.unroute('**/api/runs?**');
+  await page.route('**/api/runs/run-tl', (route) =>
+    route.fulfill({ contentType: 'application/json', body: JSON.stringify(run) }),
+  );
+  await page.route('**/api/runs?**', (route) =>
+    route.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: [run] }) }),
+  );
+
+  // no reload, no click: the tab notices by itself within the poll interval
+  await expect(header).toHaveAttribute('data-tone', 'ok', { timeout: 8000 });
+  await expect(header).toContainText('The run finished normally.');
+});
