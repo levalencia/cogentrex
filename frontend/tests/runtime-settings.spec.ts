@@ -27,6 +27,9 @@ async function mockSettingsPage(page: Page, opts: { admin: boolean }) {
       JSON.stringify({ user_id: 'u1', username: 'levm38', email: 'a@example.com', is_admin: isAdmin }),
     );
   }, opts.admin);
+  await page.route('**/api/projects', (r) =>
+    r.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: [{ project_id: 'default', is_default: true, enabled_skills: 0, created_at: null }] }) }),
+  );
   await page.route('**/api/projects/default/instructions', (r) =>
     r.fulfill({ contentType: 'application/json', body: '[]' }),
   );

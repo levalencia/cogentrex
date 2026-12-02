@@ -30,6 +30,12 @@ class DiscoveryRequest:
     limit: int | None = None
     current_path: str | None = None
     disabled_ids: frozenset[str] = frozenset()
+    # Skills the user chose for THIS request (capability ids). Unlike ``explicit_ids`` (an
+    # invocation that must be visible and is treated as a pin), these may not be a candidate that
+    # the ranking would pick: they are added on top, and still obey every exclusion rule.
+    forced_ids: frozenset[str] = frozenset()
+    # Cosine similarity of the intent to each capability id, from the skill search service.
+    similarities: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +90,20 @@ class SkillDiscoveryService:
     def repository(self) -> SkillRepository:
         return self._repository
 
+    async def visible_capability_ids(
+        self, *, owner_id: str, project_id: str, disabled_ids: frozenset[str] = frozenset()
+    ) -> frozenset[str]:
+        """Capability ids of the skills enabled for this owner and project."""
+        rows = await self._repository.list_project_discoverable(
+            owner_id=owner_id, project_id=project_id
+        )
+        ids = set()
+        for row in rows:
+            parsed = parse_skill_markdown(row.content.encode("utf-8"))
+            prefix = "cogentrex" if row.owner_id == COGENTREX_OWNER_ID else "owner"
+            ids.add(f"{prefix}.{parsed.name}")
+        return frozenset(ids - set(disabled_ids))
+
     async def discover(self, request: DiscoveryRequest) -> DiscoveryResult:
         rows = await self._repository.list_project_discoverable(
             owner_id=request.owner_id, project_id=request.project_id
@@ -120,6 +140,8 @@ class SkillDiscoveryService:
         explicit = set(request.explicit_ids)
         if explicit - set(by_id):
             raise LookupError("explicit skill invocation is not visible in scope")
+        if request.forced_ids - set(by_id):
+            raise LookupError("forced skill is not enabled in this project")
         pinned_ids = {cid for cid, row in by_id.items() if row.id in pins} | explicit
         selection = select_capabilities(
             CapabilityIndex(descriptors),
@@ -130,6 +152,8 @@ class SkillDiscoveryService:
                 permission_decisions=request.permission_decisions,
                 context_budget=request.context_budget,
                 limit=request.limit,
+                similarities=request.similarities,
+                forced_ids=request.forced_ids,
             ),
         )
 

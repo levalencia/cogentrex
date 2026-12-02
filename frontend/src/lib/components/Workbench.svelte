@@ -32,6 +32,10 @@
   let logs: LogEntry[] = $state([]);
   let context: ContextStats | undefined = $state();
   let currentId = $state('');
+  // The project this chat sends requests for. Read from storage and kept in sync with the Settings
+  // page (it announces a change with a `cogentrex:project-scope` event), so the skill chip always
+  // searches, and a run always uses, the project the user can see.
+  let activeProject = $state('default');
   let loading = $state(false);
   let error = $state('');
   let artifactOpen = $state(false);
@@ -142,12 +146,19 @@
   // ── Lifecycle ──────────────────────────────────────────────────────
   onMount(() => {
     hydrated = true;
+    activeProject = readProjectScope();
+    const onProjectChange = (event: Event) => {
+      const next = (event as CustomEvent<string>).detail;
+      activeProject = typeof next === 'string' && next ? next : readProjectScope();
+    };
+    window.addEventListener('cogentrex:project-scope', onProjectChange);
     updateViewport();
     window.addEventListener('resize', updateViewport);
     loadHealth();
     connectLogs();
     if (initialId) loadConversation(initialId, false);
     return () => {
+      window.removeEventListener('cogentrex:project-scope', onProjectChange);
       controller?.abort();
       logController?.abort();
       window.removeEventListener('resize', updateViewport);
@@ -439,7 +450,7 @@
   }
 
   // ── Send message ──────────────────────────────────────────────────
-  async function send(text: string, image?: string) {
+  async function send(text: string, image?: string, skillIds: string[] = []) {
     if (loading) return;
     error = '';
     loading = true;
@@ -489,6 +500,8 @@
           image: image || '',
           project_id: readProjectScope(),
           execution_mode: executionMode,
+          // skills the user chose for THIS message only (empty = let the ranking decide)
+          skill_ids: skillIds,
         }),
         signal: controller.signal,
       });
@@ -709,6 +722,7 @@
       disabled={false}
       streaming={loading}
       bind:executionMode
+      projectId={activeProject}
     />
   </main>
 

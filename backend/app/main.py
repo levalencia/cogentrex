@@ -62,6 +62,7 @@ from app.routes.mcp import router as mcp_router
 from app.routes.memory import router as memory_router
 from app.routes.multi_agent import router as multi_agent_router
 from app.routes.project_instructions import router as project_instructions_router
+from app.routes.projects import router as projects_router
 from app.routes.red_team import router as red_team_router
 from app.routes.runs import router as runs_router
 from app.routes.sandbox import router as sandbox_router
@@ -89,6 +90,7 @@ from app.services.conversations import ConversationRepository
 from app.services.db_store import DatabaseStore
 from app.services.documents import DocumentRepository
 from app.services.key_rotation import MemoryKeyRotationService
+from app.services.projects import ProjectRepository
 from app.services.request_context import RequestContextPreparationService
 from app.services.run_exports import RunExportService
 from app.services.runtime_settings import RuntimeSettingsRepository
@@ -101,6 +103,7 @@ from app.skills.context import EffectiveContextEnrichmentService
 from app.skills.discovery import SkillDiscoveryService
 from app.skills.installer import HttpSkillFetcher, SkillInstallationService, SkillSourcePolicy
 from app.skills.persistence import ProjectInstructionRepository, SkillRepository
+from app.skills.search import SkillSearchService
 from app.tools.sandbox import SandboxExecutor
 from app.tools.sandbox_client import SandboxClientConfig, SandboxRunnerClient
 from app.workers.jobs import JobWorker, PermanentJobError, echo_handler
@@ -175,6 +178,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.conversations = repository
     app.state.mcp_repository = MCPRepository(repository.session_factory)
     app.state.skill_repository = SkillRepository(repository.session_factory)
+    app.state.project_repository = ProjectRepository(repository.session_factory)
     app.state.instruction_repository = ProjectInstructionRepository(repository.session_factory)
     await BundledSkillBootstrap(app.state.skill_repository).install()
     app.state.skill_catalog_provider = create_skill_catalog_provider(
@@ -212,11 +216,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     app.state.capability_preferences = CapabilityPreferenceRepository(repository.session_factory)
     app.state.runtime_settings = RuntimeSettingsRepository(repository.session_factory)
+    app.state.skill_search = SkillSearchService(
+        app.state.skill_repository, repository.session_factory, app.state.embedding_service
+    )
     app.state.request_context_preparer = RequestContextPreparationService(
         app.state.skill_discovery,
         app.state.context_enrichment,
         app.state.context_snapshots,
         app.state.capability_preferences,
+        search=app.state.skill_search,
     )
     # Build the searchable inventory from the same bundled packages and live native
     # registry used by requests; executable schemas remain outside this compact index.
@@ -476,6 +484,7 @@ def create_app(
     app.include_router(red_team_router)
     app.include_router(skills_router)
     app.include_router(project_instructions_router)
+    app.include_router(projects_router)
     app.include_router(capabilities_router)
     app.include_router(auth_router)
     app.include_router(artifacts_router)

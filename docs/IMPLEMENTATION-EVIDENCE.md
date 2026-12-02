@@ -47,9 +47,48 @@ provides the validated, machine-readable baseline for capstone gap status and ev
 
 Legend: **Yes**, **Partial**, **No**, **N/A**.
 
+## Skill selection, projects and vector search (current Alembic head)
+
+The current Alembic head is `20260930_30`. Revision `20260930_29` adds `pinned` to
+`project_skill_pins` and `project_skill_bindings`; revision `20260930_30` adds `skill_embeddings`
+(one vector per skill revision per embedding model, with the hash of the embedded text).
+
+What changed, and why:
+
+- **Enabled is no longer the same as pinned.** The Enable button always sent `pinned=true`, the
+  route ignored the field and the repository always wrote a pin, and a pin scores +10,000 in the
+  selector, so every enabled skill was injected on every request and the relevance scoring could
+  never decide anything. Enabling now makes a skill a candidate ranked by relevance; pinning is a
+  separate, explicit "always include". Existing rows are backfilled to pinned so nothing changes
+  silently.
+- **Metadata overlap ignores function words**, and one-word content overlap alone is still a weak
+  signal (documented in the selector tests, not changed).
+- **Projects can be listed and created** (`GET`/`POST /api/projects`). A project is still a
+  `project_workspaces` row; `default` always exists and has no row.
+- **Users can create their own skills**, including reference files, in their own scope. A skill
+  that carries files is created pending review; a body-only skill is usable at once.
+- **Hybrid skill search**: lexical score plus cosine similarity of the request to each skill's
+  embedded name, description, triggers and tags. Exclusions (negative trigger, permission, path
+  scope) and the context budget always win; a vector-only match must clear a stricter similarity
+  bar; a mock embedding provider is never used for ranking.
+- **Forced skills for one message** (`skill_ids` on `/api/chat` and `/api/chat/stream`), validated
+  before anything is stored, labelled `user_selected` in the run's context snapshot.
+- **`GET /api/runs/{id}/skill-selection`** explains which skills were used and why, including the
+  case where none were enabled.
+
+What is verified, and what is not:
+
+- Verified by deterministic tests: the ranking rules (with mutation checks), the selector, the
+  repository, every route over HTTP, the migrations on SQLite, owner and project isolation.
+- **Not verified against a real embedding provider.** All vector tests use scripted vectors. The
+  quality of semantic ranking with a real model (for example `text-embedding-ada-002`) has not been
+  measured; it needs a labelled set of messages and a deliberate, budgeted run.
+- Migrations 29 and 30 have not yet been run against PostgreSQL in this session.
+- Vector search is only as useful as each skill's description and triggers.
+
 ## Runtime settings (current Alembic head)
 
-The current Alembic head is `20260930_28`. Revision `20260929_26` adds the durable
+`20260930_28` is the last runtime-settings revision; the current Alembic head is `20260930_30` (see the next section). Revision `20260929_26` adds the durable
 `runtime_settings` table behind the admin-editable limits (`GET`/`PUT /api/admin/runtime-settings`);
 `20260930_27` widens the per-call output-token range from 256..32000 to 256..128000; and
 `20260930_28` gives each setting its own database-enforced range, adding `max_response_chars`

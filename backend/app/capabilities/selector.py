@@ -9,8 +9,23 @@ from types import MappingProxyType
 
 from app.capabilities.index import CapabilityIndex
 from app.capabilities.models import CapabilityDescriptor, PermissionDecision
+from app.skills.ranking import MIN_SIMILARITY, VECTOR_SCALE, vector_only_ids, weak_word_match
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
+
+# Function words carry no evidence that a capability is relevant. Metadata overlap used to count
+# them, so "write tests for this parser" selected a code-review skill whose description merely
+# contained the word "for". They are ignored when counting overlap; trigger phrases are unaffected.
+_STOP_WORDS = frozenset(
+    {
+        "a", "about", "after", "all", "also", "an", "and", "any", "are", "as", "at", "be",
+        "been", "but", "by", "can", "do", "does", "for", "from", "has", "have", "how", "i",
+        "if", "in", "into", "is", "it", "its", "me", "my", "no", "not", "of", "on", "or",
+        "our", "please", "so", "that", "the", "their", "them", "then", "there", "these",
+        "this", "those", "to", "up", "us", "use", "was", "we", "were", "what", "when",
+        "where", "which", "who", "why", "will", "with", "would", "you", "your",
+    }
+)  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +38,12 @@ class SelectionRequest:
     )
     context_budget: int = 0
     limit: int | None = None
+    # Cosine similarity of the request to each capability (id -> value). Optional: with none, the
+    # selector is purely lexical, exactly as before. See app/skills/ranking.py for the rules.
+    similarities: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
+    # Capabilities the user explicitly chose for THIS request. Outranks a pin, but never the
+    # exclusion rules (permission, negative trigger, path scope) or the context budget.
+    forced_ids: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.context_budget < 0:
@@ -54,6 +75,9 @@ def select_capabilities(index: CapabilityIndex, request: SelectionRequest) -> Se
     hidden: list[str] = []
     candidates: list[CapabilityMatch] = []
     rejected: list[CapabilityMatch] = []
+    # Which capabilities may be selected on their vector alone is decided across ALL of them
+    # (the leader and its margin), so it is computed once, not per descriptor.
+    leaders = vector_only_ids(dict(request.similarities))
 
     for descriptor in index.all():
         if not descriptor.enabled:
@@ -83,6 +107,10 @@ def select_capabilities(index: CapabilityIndex, request: SelectionRequest) -> Se
 
         reasons: list[str] = []
         score = descriptor.priority
+        forced = descriptor.id in request.forced_ids
+        if forced:
+            score += 20_000
+            reasons.append("user_selected")
         if descriptor.id in request.pinned_ids:
             score += 10_000
             reasons.append("project_pin")
@@ -98,17 +126,33 @@ def select_capabilities(index: CapabilityIndex, request: SelectionRequest) -> Se
                 )
             )
         )
-        overlap = len(intent_words & metadata_words)
+        overlap = len((intent_words - _STOP_WORDS) & metadata_words)
         if overlap:
             score += overlap
             reasons.append(f"metadata_overlap:{overlap}")
         if descriptor.path_scopes:
             score += 25
             reasons.append("path_scope_match")
+        similarity = request.similarities.get(descriptor.id)
+        useful = similarity if similarity is not None and similarity >= MIN_SIMILARITY else 0.0
+        if useful > 0:
+            score += round(useful * VECTOR_SCALE)
+            reasons.append(f"vector:{useful:.2f}")
         asking = tuple(key for key, value in decisions.items() if value is PermissionDecision.ASK)
         reasons.extend(f"permission_ask:{key}" for key in asking)
         match = CapabilityMatch(descriptor, score, tuple(reasons), bool(asking))
-        if score > 0:
+        # A capability reached ONLY by a vector (no trigger, no word overlap, not pinned or chosen)
+        # must be the clear leader or clear the strict bar; one weak signal is how unrelated skills
+        # got selected before. And a single shared word that the vector contradicts is not enough.
+        lexical = any(r.startswith(("trigger:", "metadata_overlap:")) for r in reasons)
+        pinned_or_chosen = forced or descriptor.id in request.pinned_ids
+        weak_vector_only = (
+            not lexical and not pinned_or_chosen and score > 0 and descriptor.id not in leaders
+        )
+        weak_words = not pinned_or_chosen and weak_word_match(
+            reasons, similarity, vectors_exist=bool(request.similarities)
+        )
+        if score > 0 and not weak_vector_only and not weak_words:
             candidates.append(match)
         else:
             rejected.append(CapabilityMatch(descriptor, 0, ("not_relevant",), bool(asking)))
