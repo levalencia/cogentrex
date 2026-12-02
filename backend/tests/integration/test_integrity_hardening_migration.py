@@ -75,7 +75,8 @@ def test_revision_owner_fences_defaults_and_complete_immutability(
 
         for statement in (
             "INSERT INTO skill_references VALUES ('rev-a','bob','guide','x','" + "e" * 64 + "',1)",
-            "INSERT INTO project_skill_pins VALUES "
+            "INSERT INTO project_skill_pins (owner_id, project_id, revision_id, "
+            "revision_owner_id, enabled, created_at, updated_at) VALUES "
             "('alice','project','rev-b','alice',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
         ):
             with pytest.raises(IntegrityError):

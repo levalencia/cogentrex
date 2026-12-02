@@ -273,7 +273,14 @@ class SkillRepository:
         revision_id: str,
         enabled: bool = True,
         revision_owner_id: str | None = None,
+        pinned: bool = False,
     ) -> None:
+        """Enable (or disable) one exact revision for a project.
+
+        ``enabled`` makes the skill a candidate that the selector ranks by relevance. ``pinned``
+        is a separate, explicit "always include": a pin scores +10,000, so a pinned skill is
+        injected on every request. Enabling alone never pins.
+        """
         revision_owner = revision_owner_id or owner_id
         if revision_owner != owner_id:
             await self.get_revision(
@@ -285,6 +292,7 @@ class SkillRepository:
                 revision_id=revision_id,
                 revision_owner_id=revision_owner,
                 enabled=enabled,
+                pinned=pinned,
             )
             return
         await self.get_revision(owner_id=owner_id, package_id=package_id, revision_id=revision_id)
@@ -306,6 +314,7 @@ class SkillRepository:
                         package_id=package_id,
                         revision_id=revision_id,
                         enabled=enabled,
+                        pinned=pinned,
                         created_at=now,
                         updated_at=now,
                     )
@@ -313,6 +322,7 @@ class SkillRepository:
             else:
                 binding.revision_id = revision_id
                 binding.enabled = enabled
+                binding.pinned = pinned
                 binding.updated_at = now
 
     async def _bind_shared(
@@ -323,6 +333,7 @@ class SkillRepository:
         revision_id: str,
         revision_owner_id: str,
         enabled: bool,
+        pinned: bool = False,
     ) -> None:
         now = datetime.now(tz=UTC)
         async with self._sessions() as session, session.begin():
@@ -343,12 +354,14 @@ class SkillRepository:
                         revision_id=revision_id,
                         revision_owner_id=revision_owner_id,
                         enabled=enabled,
+                        pinned=pinned,
                         created_at=now,
                         updated_at=now,
                     )
                 )
             else:
                 pin.enabled = enabled
+                pin.pinned = pinned
                 pin.updated_at = now
 
     async def list_discoverable(self, *, owner_id: str) -> list[SkillRevisionRow]:
@@ -394,6 +407,7 @@ class SkillRepository:
                     ProjectSkillBindingRow.owner_id == owner_id,
                     ProjectSkillBindingRow.project_id == project_id,
                     ProjectSkillBindingRow.enabled.is_(True),
+                    ProjectSkillBindingRow.pinned.is_(True),
                 )
             )
             shared = await session.scalars(
@@ -401,9 +415,36 @@ class SkillRepository:
                     ProjectSkillPinRow.owner_id == owner_id,
                     ProjectSkillPinRow.project_id == project_id,
                     ProjectSkillPinRow.enabled.is_(True),
+                    ProjectSkillPinRow.pinned.is_(True),
                 )
             )
             return tuple(sorted((*local.all(), *shared.all())))
+
+    async def list_enabled_flags(self, *, owner_id: str, project_id: str) -> dict[str, bool]:
+        """Every revision enabled for the project, mapped to whether it is also pinned.
+
+        The catalog needs both facts. ``list_pin_ids`` answers only "which are forced in".
+        """
+        async with self._sessions() as session:
+            local = (
+                await session.execute(
+                    select(ProjectSkillBindingRow.revision_id, ProjectSkillBindingRow.pinned).where(
+                        ProjectSkillBindingRow.owner_id == owner_id,
+                        ProjectSkillBindingRow.project_id == project_id,
+                        ProjectSkillBindingRow.enabled.is_(True),
+                    )
+                )
+            ).all()
+            shared = (
+                await session.execute(
+                    select(ProjectSkillPinRow.revision_id, ProjectSkillPinRow.pinned).where(
+                        ProjectSkillPinRow.owner_id == owner_id,
+                        ProjectSkillPinRow.project_id == project_id,
+                        ProjectSkillPinRow.enabled.is_(True),
+                    )
+                )
+            ).all()
+        return {revision_id: bool(pinned) for revision_id, pinned in (*local, *shared)}
 
     async def get_visible_revision(self, *, owner_id: str, revision_id: str) -> SkillRevisionRow:
         """Catalog visibility lookup; runtime callers use get_project_visible_revision."""
@@ -483,6 +524,23 @@ class SkillRepository:
             if row is None:
                 raise SkillNotFoundError("skill reference not found in visible scope")
             return row
+
+    async def list_reference_files(
+        self, *, owner_id: str, package_id: str, revision_id: str
+    ) -> list[SkillReferenceRow]:
+        """Reference rows of one of the OWNER's revisions (metadata use; never another owner's)."""
+        await self.get_revision(owner_id=owner_id, package_id=package_id, revision_id=revision_id)
+        async with self._sessions() as session:
+            return list(
+                await session.scalars(
+                    select(SkillReferenceRow)
+                    .where(
+                        SkillReferenceRow.revision_id == revision_id,
+                        SkillReferenceRow.owner_id == owner_id,
+                    )
+                    .order_by(SkillReferenceRow.path)
+                )
+            )
 
     async def list_bound(self, *, owner_id: str, project_id: str) -> list[SkillRevisionRow]:
         async with self._sessions() as session:

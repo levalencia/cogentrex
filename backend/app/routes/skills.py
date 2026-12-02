@@ -6,16 +6,17 @@ from __future__ import annotations
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.security.auth import get_current_user, require_admin
 from app.security.dependencies import enforce_rate_limit
+from app.skills.builder import ReferenceFile, SkillBuildError, build_skill
 from app.skills.bundled import COGENTREX_OWNER_ID
 from app.skills.catalog import SkillCatalogProvider
 from app.skills.installer import PinnedSkillSource, SkillInstallationService, SkillSourceError
-from app.skills.parser import parse_skill_markdown
 from app.skills.persistence import SkillNotFoundError, SkillRepository
 from app.skills.registry import SkillRegistry, create_default_skills
+from app.skills.search import SkillSearchService
 
 router = APIRouter(prefix="/api/skills", tags=["skills"])
 
@@ -67,18 +68,41 @@ class InstallRequest(StrictModel):
     path: str = Field(default="SKILL.md", min_length=1, max_length=500)
 
 
+class ReferenceFileIn(StrictModel):
+    path: str = Field(min_length=1, max_length=1024)
+    content: str = Field(max_length=65_536)
+
+
 class SkillCreateRequest(StrictModel):
     name: str = Field(min_length=1, max_length=100, pattern=r"^[a-z0-9][a-z0-9._-]*$")
     description: str = Field(min_length=1, max_length=2000)
     content: str = Field(min_length=1, max_length=262144)
     tags: list[str] = Field(default_factory=list, max_length=64)
+    triggers: list[str] = Field(default_factory=list, max_length=32)
+    negative_triggers: list[str] = Field(default_factory=list, max_length=32)
+    references: list[ReferenceFileIn] = Field(default_factory=list, max_length=32)
+
+
+class ProjectSearchRequest(StrictModel):
+    query: str = Field(min_length=1, max_length=500)
+    project_id: ProjectId = "default"
+    limit: int = Field(default=8, ge=1, le=25)
+
+    @field_validator("query")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("query must not be blank")
+        return value
 
 
 class BindingRequest(StrictModel):
     revision_id: str = Field(min_length=1, max_length=64)
     revision_owner_id: str | None = Field(default=None, min_length=1, max_length=255)
     enabled: bool = True
-    pinned: bool = True
+    # "Always include" for every request in the project. Separate from `enabled`, which only makes
+    # the skill a candidate ranked by relevance. Enabling alone never pins.
+    pinned: bool = False
 
 
 class ReviewRequest(StrictModel):
@@ -100,14 +124,16 @@ async def _items(
         *(await _repo(request).list_catalog(owner_id=owner_id, query=query)),
         *(await _repo(request).list_catalog(owner_id=COGENTREX_OWNER_ID, query=query)),
     ]
-    selected_revision_ids = (
-        set()
+    # revision id -> pinned, for every revision enabled in this project. "Enabled" (a candidate the
+    # selector ranks by relevance) and "pinned" (always included) are separate facts.
+    enabled_flags = (
+        {}
         if project_id is None
-        else set(await _repo(request).list_pin_ids(owner_id=owner_id, project_id=project_id))
+        else await _repo(request).list_enabled_flags(owner_id=owner_id, project_id=project_id)
     )
     result: list[CatalogItem] = []
     for package, revision in catalogs:
-        enabled = revision.id in selected_revision_ids
+        enabled = revision.id in enabled_flags
         result.append(
             CatalogItem(
                 id=package.id,
@@ -119,7 +145,7 @@ async def _items(
                 version=revision.declared_version,
                 trust_state=revision.review_state,
                 enabled=enabled,
-                pinned=enabled,
+                pinned=enabled and enabled_flags[revision.id],
                 risk_classes=["read"],
             )
         )
@@ -186,27 +212,54 @@ async def create_skill(
     request: Request,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> CatalogItem:
+    """Create a skill, optionally with reference files. Administrators only.
+
+    The skill is created in the administrator's own scope. Skill text becomes prompt text, so who
+    may author it is a security decision: it stays admin-only (a security test pins the 403 for
+    everyone else). A skill that carries files is not auto-approved, so a person reviews them
+    before they can be loaded.
+    """
     await _limit(request, user, "admin")
-    markdown = (
-        f"---\nname: {body.name}\ndescription: {body.description}\n"
-        f"version: 1\ntags: [{', '.join(body.tags)}]\n---\n{body.content}"
-    )
-    parsed = parse_skill_markdown(markdown.encode("utf-8"))
+    try:
+        built = build_skill(
+            name=body.name,
+            description=body.description,
+            content=body.content,
+            tags=body.tags,
+            triggers=body.triggers,
+            negative_triggers=body.negative_triggers,
+            references=[ReferenceFile(f.path, f.content) for f in body.references],
+        )
+    except SkillBuildError as exc:
+        raise HTTPException(422, detail={"code": "invalid_skill", "message": str(exc)}) from None
     installed = await _repo(request).install(
         owner_id=user["user_id"],
-        parsed=parsed,
+        parsed=built.parsed,
         source_url="managed",
         source_revision="managed",
         trust_state="verified",
-        review_state="approved",
+        # A skill that carries files waits for a person to review them; a body-only skill is
+        # prompt text the owner wrote for themselves and is usable immediately.
+        review_state="pending" if built.references else "approved",
+        reference_contents=built.references or None,
     )
     row = await _repo(request).get_revision(
         owner_id=user["user_id"],
         package_id=installed.package_id,
         revision_id=installed.revision_id,
     )
+    await request.app.state.audit_logger.log(
+        agent_id=str(user.get("username") or user["user_id"]),
+        action="skill.create",
+        resource=body.name,
+        parameters={"references": len(built.references)},
+        result="success",
+        security_level="info",
+    )
     return CatalogItem(
         id=installed.package_id,
+        revision_id=row.id,
+        revision_owner_id=row.owner_id,
         name=body.name,
         description=row.description,
         source="managed",
@@ -216,6 +269,33 @@ async def create_skill(
         pinned=False,
         risk_classes=["read"],
     )
+
+
+@router.get("/{package_id}/references")
+async def list_references(
+    package_id: str, request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    """The reference files of the caller's latest revision of a skill (paths and sizes only)."""
+    await _limit(request, user, "read")
+    found = next(
+        (
+            (package, revision)
+            for package, revision in await _repo(request).list_catalog(owner_id=user["user_id"])
+            if package.id == package_id
+        ),
+        None,
+    )
+    if found is None:
+        raise HTTPException(404, detail={"code": "skill_not_found"})
+    _, revision = found
+    files = await _repo(request).list_reference_files(
+        owner_id=user["user_id"], package_id=package_id, revision_id=revision.id
+    )
+    return {
+        "package_id": package_id,
+        "revision_id": revision.id,
+        "items": [{"path": f.path, "byte_count": f.byte_count} for f in files],
+    }
 
 
 @router.post("/install-requests", response_model=CatalogItem, status_code=status.HTTP_202_ACCEPTED)
@@ -332,6 +412,53 @@ async def revoke(
     )
 
 
+@router.post("/project-search")
+async def project_search(
+    body: ProjectSearchRequest,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Skills enabled in a project that match a word or sentence, best first, with the reason.
+
+    Hybrid: lexical triggers and word overlap plus vector similarity. It never returns a skill
+    body, never reads another owner's skills, and degrades to lexical-only (``degraded: true``)
+    when the embedding provider is down or is a mock.
+    """
+    await _limit(request, user, "read")
+    service = cast(SkillSearchService, request.app.state.skill_search)
+    matches = await service.search(
+        owner_id=user["user_id"],
+        project_id=body.project_id,
+        query=body.query,
+        limit=body.limit,
+    )
+    return {
+        "project_id": body.project_id,
+        "query": body.query,
+        "degraded": any(m.degraded for m in matches) or await _degraded(service, matches),
+        "items": [
+            {
+                "capability_id": m.capability_id,
+                "revision_id": m.revision_id,
+                "package_id": m.package_id,
+                "name": m.name,
+                "description": m.description,
+                "score": m.score,
+                "reason": m.reason,
+                "similarity": None if m.similarity is None else round(m.similarity, 4),
+                "pinned": m.pinned,
+                "enabled": m.enabled,
+            }
+            for m in matches
+        ],
+    }
+
+
+async def _degraded(service: SkillSearchService, matches: list[Any]) -> bool:
+    """With no results there is no per-item flag; report whether vectors are usable at all."""
+    return (not matches) and not service.vectors_usable
+
+
 @router.put("/projects/{project_id}/{package_id}", response_model=CatalogItem)
 async def bind(
     project_id: ProjectId,
@@ -361,6 +488,8 @@ async def bind(
             revision_id=body.revision_id,
             revision_owner_id=revision_owner_id,
             enabled=body.enabled,
+            # a pin without the skill being enabled would be an invisible, inert row
+            pinned=body.pinned and body.enabled,
         )
     except SkillNotFoundError:
         raise HTTPException(404, detail={"code": "skill_not_found"}) from None

@@ -5,6 +5,7 @@
  import EffectiveContext from './EffectiveContext.svelte';
  import RunTimelineView from './RunTimelineView.svelte';
  import RunWaterfall from './RunWaterfall.svelte';
+ import RunSkillSelection from './RunSkillSelection.svelte';
  import { isAdmin as currentUserIsAdmin } from '$lib/auth';
  let { conversationId, onFork = (_id: string) => {} }: { conversationId: string; onFork?: (id: string) => void } = $props();
  let expanded = $state(false);
@@ -23,6 +24,7 @@
  {#if runs.length}
   <label>Run <select value={selected?.run_id || ''} onchange={(e)=>select(e.currentTarget.value)}>{#each runs as run}<option value={run.run_id}>{new Date(run.started_at).toLocaleString()} · {run.status}</option>{/each}</select></label>
   {#if selected}<RunTimelineView run={selected} {events} isAdmin={admin} {partial} onExpand={() => (expanded = true)} />
+  <RunSkillSelection runId={selected.run_id} />
   <RunSummary run={selected} {events} {onFork}/><RunExportPanel runId={selected.run_id}/><details class="effective-ledger"><summary>Effective context</summary><EffectiveContext runId={selected.run_id}/></details>{/if}
   {#if runs.length > 1}<div class="compare"><select bind:value={compareId}><option value="">Compare with…</option>{#each runs.filter(r=>r.run_id!==selected?.run_id) as run}<option value={run.run_id}>{new Date(run.started_at).toLocaleString()}</option>{/each}</select><button disabled={!compareId} onclick={compare}>Compare</button></div>{/if}
   {#if comparison}<div class="comparison"><h3>Stored run comparison</h3><table><thead><tr><th>Metric</th><th>A</th><th>B</th></tr></thead><tbody>{#each [['Model',comparison.a.model,comparison.b.model],['Tokens',comparison.a.tokens.total,comparison.b.tokens.total],['Latency',comparison.a.latency_ms??'Not recorded',comparison.b.latency_ms??'Not recorded'],['Iterations',comparison.a.iterations,comparison.b.iterations],['Stop',comparison.a.stop_reason??'Not recorded',comparison.b.stop_reason??'Not recorded']] as row}<tr><th>{row[0]}</th><td>{row[1]}</td><td>{row[2]}</td></tr>{/each}</tbody></table></div>{/if}

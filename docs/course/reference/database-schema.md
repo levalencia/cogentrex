@@ -1,6 +1,6 @@
 # Database schema map
 
-> **Selected-schema boundary:** manually maintained from SQLAlchemy rows in [`db_store.py`](../../../backend/app/services/db_store.py) and Alembic revisions through head `20260930_28`. This is a non-exhaustive review aid, not executable DDL. ORM models, migrations, and the schema of a running database are three distinct evidence sources.
+> **Selected-schema boundary:** manually maintained from SQLAlchemy rows in [`db_store.py`](../../../backend/app/services/db_store.py) and Alembic revisions through head `20260930_30`. This is a non-exhaustive review aid, not executable DDL. ORM models, migrations, and the schema of a running database are three distinct evidence sources.
 
 ## Migration chain
 

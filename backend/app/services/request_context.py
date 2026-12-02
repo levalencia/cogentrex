@@ -44,11 +44,33 @@ class RequestContextPreparationService:
         enrichment: EffectiveContextEnrichmentService,
         snapshots: ContextSnapshotRepository,
         preferences: CapabilityPreferenceRepository,
+        search: Any = None,
     ) -> None:
         self.discovery = discovery
         self.enrichment = enrichment
         self.snapshots = snapshots
         self.preferences = preferences
+        # Optional SkillSearchService. Without it (or when its provider is unusable) selection is
+        # purely lexical, exactly as before.
+        self.search = search
+
+    async def validate_forced_skills(
+        self, *, owner_id: str, project_id: str, skill_ids: tuple[str, ...]
+    ) -> None:
+        """Raise ``LookupError`` unless every id is a skill ENABLED in this project for this owner.
+
+        Called before anything is stored, so a bad request fails with a clean 4xx and leaves no
+        half-created conversation behind.
+        """
+        if not skill_ids:
+            return
+        _, disabled = await self.scope_policy(owner_id=owner_id, project_id=project_id)
+        visible = await self.discovery.visible_capability_ids(
+            owner_id=owner_id, project_id=project_id, disabled_ids=disabled
+        )
+        missing = [item for item in skill_ids if item not in visible]
+        if missing:
+            raise LookupError(f"skill not enabled in this project: {missing[0]}")
 
     async def scope_policy(
         self, *, owner_id: str, project_id: str
@@ -86,8 +108,17 @@ class RequestContextPreparationService:
         selection_limit: int = 3,
         tool_budget: int = 20,
         max_output_tokens: int | None = None,
+        forced_skill_ids: tuple[str, ...] = (),
     ) -> PreparedRequestContext:
         decisions, disabled = await self.scope_policy(owner_id=owner_id, project_id=project_id)
+        similarities: dict[str, float] = {}
+        if self.search is not None:
+            try:
+                similarities, _ = await self.search.similarities(
+                    owner_id=owner_id, project_id=project_id, query=intent
+                )
+            except Exception:  # a search outage must never fail a chat
+                similarities = {}
         # Skill metadata is discovery guidance only. Tool authorization is
         # evaluated independently by SecureToolRegistry and project policy.
         selection = await self.discovery.discover(
@@ -100,6 +131,8 @@ class RequestContextPreparationService:
                 limit=selection_limit,
                 current_path=current_path,
                 disabled_ids=disabled,
+                forced_ids=frozenset(forced_skill_ids),
+                similarities=similarities,
             )
         )
         enriched = await self.enrichment.enrich(
