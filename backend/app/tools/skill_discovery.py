@@ -65,7 +65,11 @@ class GovernedSkillDiscoveryTools:
                 similarities=similarities,
             )
         )
-        self._selected = {item.revision_id for item in result.selected}
+        # Accumulate, never replace. The model may search more than once in a run (even twice in one
+        # iteration); a later search must not cancel a skill an earlier one found. Remembering does
+        # not widen access: these are skills this same discovery already returned for this owner,
+        # project and permissions, and load_reference re-checks visibility on every load.
+        self._selected |= {item.revision_id for item in result.selected}
         intent_words = set(re.findall(r"[a-z0-9]+", intent.casefold()))
         mcp = []
         for item in self._mcp_metadata:
@@ -126,7 +130,16 @@ class GovernedSkillDiscoveryTools:
 
     async def load_skill_reference(self, revision_id: str, path: str) -> dict[str, Any]:
         if revision_id not in self._selected:
-            raise PermissionError("reference requires a skill selected in the current scope")
+            if self._selected:
+                known = ", ".join(sorted(self._selected)[:10])
+                hint = f" Skills found so far in this run (load references from these): {known}."
+            else:
+                hint = " No skill has been found yet in this run."
+            raise PermissionError(
+                "reference requires a skill found by discover_capabilities in this run."
+                f"{hint} Call discover_capabilities first to find the skill, then use the"
+                " revision_id it returns."
+            )
         item = await self._service.load_reference(
             owner_id=self._owner_id,
             project_id=self._project_id,

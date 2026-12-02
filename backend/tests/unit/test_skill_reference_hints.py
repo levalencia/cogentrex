@@ -347,3 +347,174 @@ async def test_visible_reference_paths_lists_only_this_revisions_files_sorted(en
     )
 
     assert paths == ["references/a.md", "references/b.md"]
+
+
+# ---- several searches in one run must not cancel each other -------------------------------------
+#
+# Live run, 15:12:26: the model searched twice in one iteration, then asked for a reference from the
+# skill the FIRST search found. discover_capabilities REPLACED the selected set, so the first skill
+# was gone and the tool answered "reference requires a skill selected in the current scope".
+
+
+async def _second_skill(env):
+    other = await env["repo"].install(
+        owner_id="alice",
+        parsed=parse_skill_markdown(
+            SKILL.replace(b"name: guided", b"name: second")
+            .replace(b"guided]", b"second]")
+            .replace(b"references/a.md, references/b.md", b"references/c.md")
+        ),
+        source_url="https://example.test/2",
+        source_revision="2" * 40,
+        trust_state="allowlisted",
+        review_state="approved",
+        reference_contents={"references/c.md": "CCC"},
+    )
+    await env["repo"].bind(
+        owner_id="alice", project_id="p", package_id=other.package_id, revision_id=other.revision_id
+    )
+    return other
+
+
+async def test_a_second_search_does_not_cancel_the_first(env) -> None:
+    other = await _second_skill(env)
+    await env["tools"].discover_capabilities("guided")  # finds owner.guided
+    await env["tools"].discover_capabilities("second")  # finds owner.second
+
+    first = await env["tools"].load_skill_reference(env["mine"].revision_id, "references/a.md")
+    second = await env["tools"].load_skill_reference(other.revision_id, "references/c.md")
+
+    assert first["content"] == "AAA"
+    assert second["content"] == "CCC"
+
+
+async def test_a_skill_that_was_never_found_is_still_refused(env) -> None:
+    other = await _second_skill(env)
+    await env["tools"].discover_capabilities("guided")  # never searches for "second"
+
+    with pytest.raises(PermissionError):
+        await env["tools"].load_skill_reference(other.revision_id, "references/c.md")
+
+
+async def test_remembering_earlier_finds_does_not_widen_what_the_project_allows(env) -> None:
+    """A skill disabled AFTER it was found is refused: remembering is not a bypass."""
+    await env["tools"].discover_capabilities("guided")
+    await env["repo"].bind(
+        owner_id="alice",
+        project_id="p",
+        package_id=env["mine"].package_id,
+        revision_id=env["mine"].revision_id,
+        enabled=False,
+    )
+
+    with pytest.raises(LookupError):
+        await env["tools"].load_skill_reference(env["mine"].revision_id, "references/a.md")
+
+
+async def test_a_search_that_finds_nothing_does_not_forget_earlier_finds(env) -> None:
+    await env["tools"].discover_capabilities("guided")
+    await env["tools"].discover_capabilities("zzzz nothing matches this")
+
+    result = await env["tools"].load_skill_reference(env["mine"].revision_id, "references/a.md")
+
+    assert result["content"] == "AAA"
+
+
+async def test_the_permission_error_names_the_skills_that_can_be_loaded(env) -> None:
+    other = await _second_skill(env)
+    await env["tools"].discover_capabilities("guided")
+
+    with pytest.raises(PermissionError) as caught:
+        await env["tools"].load_skill_reference(other.revision_id, "references/c.md")
+
+    text = str(caught.value)
+    assert "discover_capabilities" in text
+    assert env["mine"].revision_id in text  # the revision it CAN load, so it can correct itself
+
+
+async def test_the_permission_error_with_nothing_found_says_to_search_first(env) -> None:
+    fresh = GovernedSkillDiscoveryTools(
+        env["service"], owner_id="alice", project_id="p", permission_decisions={}
+    )
+
+    with pytest.raises(PermissionError) as caught:
+        await fresh.load_skill_reference(env["mine"].revision_id, "references/a.md")
+
+    assert "discover_capabilities" in str(caught.value)
+    assert "references/a.md" not in str(caught.value)  # still names no paths of a refused skill
+
+
+async def test_a_found_skill_that_is_a_different_users_never_enters_the_set(env) -> None:
+    secret = await env["repo"].install(
+        owner_id="bob",
+        parsed=parse_skill_markdown(
+            SKILL.replace(b"name: guided", b"name: bobsecret").replace(b"guided]", b"bobsecret]")
+        ),
+        source_url="https://example.test/bs",
+        source_revision="9" * 40,
+        trust_state="allowlisted",
+        review_state="approved",
+        reference_contents={"references/a.md": "TOP", "references/b.md": "SECRET"},
+    )
+    await env["tools"].discover_capabilities("bobsecret")
+
+    with pytest.raises((PermissionError, LookupError)) as caught:
+        await env["tools"].load_skill_reference(secret.revision_id, "references/a.md")
+
+    assert "SECRET" not in str(caught.value) and "references/b.md" not in str(caught.value)
+
+
+async def test_the_nothing_found_yet_message_says_so_plainly(env) -> None:
+    fresh = GovernedSkillDiscoveryTools(
+        env["service"], owner_id="alice", project_id="p", permission_decisions={}
+    )
+
+    with pytest.raises(PermissionError) as caught:
+        await fresh.load_skill_reference(env["mine"].revision_id, "references/a.md")
+
+    assert "no skill has been found yet" in str(caught.value).lower()
+    assert "skills found so far" not in str(caught.value).lower()
+
+
+async def test_the_list_of_found_skills_is_capped_at_ten(env) -> None:
+    for i in range(12):
+        extra = await env["repo"].install(
+            owner_id="alice",
+            parsed=parse_skill_markdown(
+                SKILL.replace(b"name: guided", f"name: many{i}".encode())
+                .replace(b"guided]", b"many]")
+                .replace(b"references/a.md, references/b.md", b"references/x.md")
+            ),
+            source_url=f"https://example.test/many{i}",
+            source_revision=f"{i:040x}",
+            trust_state="allowlisted",
+            review_state="approved",
+            reference_contents={"references/x.md": "x"},
+        )
+        await env["repo"].bind(
+            owner_id="alice",
+            project_id="p",
+            package_id=extra.package_id,
+            revision_id=extra.revision_id,
+        )
+    await env["tools"].discover_capabilities("many")
+    stranger = await _second_skill(env)  # enabled in the project but never found by a search
+
+    with pytest.raises(PermissionError) as caught:
+        await env["tools"].load_skill_reference(stranger.revision_id, "references/c.md")
+
+    listed = str(caught.value).split("load references from these):")[1].split(". Call")[0]
+    assert len([x for x in listed.split(",") if x.strip()]) <= 10
+    assert len(str(caught.value)) < 1500
+
+
+async def test_the_permission_error_tells_the_model_what_to_do_next(env) -> None:
+    other = await _second_skill(env)
+    await env["tools"].discover_capabilities("guided")
+
+    with pytest.raises(PermissionError) as caught:
+        await env["tools"].load_skill_reference(other.revision_id, "references/c.md")
+
+    text = str(caught.value).lower()
+    assert "call discover_capabilities first" in text
+    assert "revision_id it returns" in text
