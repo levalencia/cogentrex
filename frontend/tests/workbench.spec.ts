@@ -403,11 +403,12 @@ test('desktop reload reconstructs persisted summary and ordered timeline without
   await expect(summary).toContainText('$0.0123');
   await expect(summary).toContainText('987ms');
   await expect(summary).toContainText('complete');
-  const timeline = page.locator('.timeline ol li');
+  // The mock delivers the events out of order (3, 1, 2); the timeline must show them in order.
+  const timeline = page.getByTestId('timeline-row');
   await expect(timeline).toHaveCount(3);
-  await expect(timeline.nth(0)).toContainText('#1');
-  await expect(timeline.nth(1)).toContainText('#2');
-  await expect(timeline.nth(2)).toContainText('#3');
+  await expect(timeline.nth(0)).toContainText('run started');
+  await expect(timeline.nth(1)).toContainText('model completed');
+  await expect(timeline.nth(2)).toContainText('run stopped · complete');
   expect(forbiddenRequests).toEqual([]);
 });
 

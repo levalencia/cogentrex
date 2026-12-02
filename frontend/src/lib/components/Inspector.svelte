@@ -3,6 +3,7 @@
   import { listRuns, rootRunId } from '$lib/runs';
   import EffectiveContext from '$lib/components/EffectiveContext.svelte';
   import RunTimeline from '$lib/components/RunTimeline.svelte';
+  import LogList from '$lib/components/LogList.svelte';
   import AgentOrchestrationPanel from '$lib/components/AgentOrchestrationPanel.svelte';
   import { CheckCircle2, AlertTriangle, FileOutput, ExternalLink } from 'lucide-svelte';
   let { stats, conversationId = '', artifacts = [], context, logs = [], message, active = 'run', onTab = (_t: InspectorTab) => {}, onOpenArtifact = () => {}, onClearLogs = () => {}, onFork = (_id: string) => {} }: { stats: RunStats; conversationId?: string; artifacts?: Artifact[]; context?: ContextStats; logs?: LogEntry[]; message?: Message; active?: InspectorTab; onTab?: (tab: InspectorTab) => void; onOpenArtifact?: () => void; onClearLogs?: () => void; onFork?: (id: string) => void } = $props();
@@ -76,7 +77,7 @@
       <div class="empty-detail">Select a persisted conversation to inspect its effective context.</div>
     {/if}
   {:else}
-    <div class="log-toolbar"><span>{logs.length} events</span><button onclick={onClearLogs}>Clear</button><button onclick={() => navigator.clipboard?.writeText(logs.map(l => `${l.ts || ''} [${l.level || ''}] ${l.event || ''}`).join('\n'))}>Copy</button></div><div class="log-list">{#if logs.length === 0}<div class="empty-detail">Waiting for backend events…</div>{/if}{#each logs as log}<div><time>{log.ts}</time><strong class:error-text={log.level === 'error'}>{log.level}</strong><span>{log.event}</span></div>{/each}</div>
+    <LogList {logs} onClear={onClearLogs} />
   {/if}
   </div>
 </div>

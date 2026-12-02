@@ -77,9 +77,42 @@ export async function getRunEffectiveContext(id: string): Promise<EffectiveConte
     omission_reasons: Array.isArray(value.omission_reasons) ? value.omission_reasons : [],
   };
 }
+const EVENT_PAGE_SIZE = 200;
+/** A run is read in at most this many pages (2,000 events); beyond it the result says so. */
+export const MAX_EVENT_PAGES = 10;
+
+export type PagedEvents = { items: RunEvent[]; complete: boolean };
+
+/**
+ * Every persisted event of a run, following `after_sequence` page by page.
+ *
+ * `complete` is false when the page cap was reached or the server repeated itself, so a caller can
+ * say "partial" instead of presenting a truncated run as the whole story. An error on any page
+ * propagates: a silently shortened run would be worse than a visible failure.
+ */
+export async function getRunEventsPaged(id: string): Promise<PagedEvents> {
+  const bySequence = new Map<number, RunEvent>();
+  let after = 0;
+  for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
+    const params = `limit=${EVENT_PAGE_SIZE}${after > 0 ? `&after_sequence=${after}` : ''}`;
+    const result = await json<{ items?: RunEvent[] }>(
+      `/api/runs/${encodeURIComponent(id)}/events?${params}`,
+    );
+    const items = Array.isArray(result.items) ? result.items : [];
+    const before = bySequence.size;
+    for (const event of items) bySequence.set(event.sequence, event);
+    const highest = items.reduce((m, e) => Math.max(m, e.sequence), after);
+    const sorted = () => [...bySequence.values()].sort((a, b) => a.sequence - b.sequence);
+    if (items.length < EVENT_PAGE_SIZE) return { items: sorted(), complete: true };
+    // A full page that added nothing new means the server is repeating itself: stop, say partial.
+    if (bySequence.size === before || highest <= after) return { items: sorted(), complete: false };
+    after = highest;
+  }
+  return { items: [...bySequence.values()].sort((a, b) => a.sequence - b.sequence), complete: false };
+}
+
 export async function getRunEvents(id: string): Promise<RunEvent[]> {
-  const result = await json<{ items?: RunEvent[] }>(`/api/runs/${encodeURIComponent(id)}/events?limit=200`);
-  return (Array.isArray(result.items) ? result.items : []).slice().sort((a, b) => a.sequence - b.sequence);
+  return (await getRunEventsPaged(id)).items;
 }
 export const forkRun = (id: string, sourceSequence: number) => json<{ target_conversation_id: string; checkpoint_id: string; workspace_restoration: string }>(`/api/runs/${encodeURIComponent(id)}/fork`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source_sequence: sourceSequence }) });
 export const compareRuns = (a: string, b: string) => json<{ a: ComparedRun; b: ComparedRun }>(`/api/runs/compare?${query({ a, b })}`);

@@ -38,6 +38,7 @@ _SAFE_FIELDS: dict[str, frozenset[str]] = {
             "actual_model",
             "cache_read_input_tokens",
             "cache_write_input_tokens",
+            "duration_ms",
         }
     ),
     AgentEventKind.BUDGET_BLOCKED.value: frozenset({"code", "stop_reason"}),
@@ -50,7 +51,7 @@ _SAFE_FIELDS: dict[str, frozenset[str]] = {
         {"id", "name", "arguments_hash", "risk_classes", "matched_rule_id", "action", "reason_code"}
     ),
     AgentEventKind.TOOL_CALL_COMPLETED.value: frozenset(
-        {"id", "name", "arguments_hash", "output_hash", "output_size", "status"}
+        {"id", "name", "arguments_hash", "output_hash", "output_size", "status", "duration_ms"}
     ),
     AgentEventKind.TOOL_PROGRESS.value: frozenset({"id", "name", "status", "offset", "total"}),
     AgentEventKind.APPROVAL_REQUIRED.value: frozenset(
