@@ -539,6 +539,7 @@ async def chat(
         permission_decisions=decisions,
         mcp_metadata=mcp_metadata,
         disabled_ids=disabled,
+        search=getattr(request.app.state, "skill_search", None),
     )
     tools = get_tool_registry(
         context=run_context,

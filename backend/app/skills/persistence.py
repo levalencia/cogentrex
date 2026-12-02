@@ -542,6 +542,42 @@ class SkillRepository:
                 )
             )
 
+    async def visible_reference_paths(
+        self, *, owner_id: str, project_id: str, revision_id: str
+    ) -> list[str]:
+        """Paths of the reference files of a revision the caller can see in this project.
+
+        Uses the same visibility check as ``get_reference`` (the revision must be visible to this
+        owner and project, approved and trusted), so it can never list anything the lookup itself
+        would refuse. Paths only; never content.
+
+        The owner and approval conditions in the query repeat what that check and the
+        (revision_id, owner_id) foreign key already guarantee. They are kept on purpose, exactly as
+        in ``get_reference``, so this stays safe if either of those is ever loosened.
+        """
+        revision = await self.get_project_visible_revision(
+            owner_id=owner_id, project_id=project_id, revision_id=revision_id
+        )
+        async with self._sessions() as session:
+            return list(
+                await session.scalars(
+                    select(SkillReferenceRow.path)
+                    .join(
+                        SkillRevisionRow,
+                        (SkillReferenceRow.revision_id == SkillRevisionRow.id)
+                        & (SkillReferenceRow.owner_id == SkillRevisionRow.owner_id),
+                    )
+                    .where(
+                        SkillReferenceRow.revision_id == revision_id,
+                        SkillReferenceRow.owner_id == revision.owner_id,
+                        SkillRevisionRow.owner_id == revision.owner_id,
+                        SkillRevisionRow.review_state == "approved",
+                        SkillRevisionRow.trust_state.in_(("allowlisted", "verified")),
+                    )
+                    .order_by(SkillReferenceRow.path)
+                )
+            )
+
     async def list_bound(self, *, owner_id: str, project_id: str) -> list[SkillRevisionRow]:
         async with self._sessions() as session:
             result = await session.scalars(

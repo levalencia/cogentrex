@@ -24,8 +24,13 @@ class GovernedSkillDiscoveryTools:
         context_budget: int = 16_384,
         mcp_metadata: Sequence[MCPRuntimeToolMetadata] = (),
         disabled_ids: frozenset[str] = frozenset(),
+        search: Any = None,
     ) -> None:
         self._service = service
+        # Optional vector search (a SkillSearchService). When present, the model's own search ranks
+        # exactly like the automatic selection at the start of a run; when absent or failing the
+        # search is lexical only, as before.
+        self._search = search
         self._owner_id = owner_id
         self._project_id = project_id
         self._decisions = dict(permission_decisions)
@@ -34,7 +39,20 @@ class GovernedSkillDiscoveryTools:
         self._disabled_ids = frozenset(disabled_ids)
         self._selected: set[str] = set()
 
+    async def _similarities(self, intent: str, explicit_id: str) -> dict[str, float]:
+        """Cosine similarity per skill for the intent; empty when vectors are not available."""
+        if self._search is None or explicit_id or not intent.strip():
+            return {}
+        try:
+            similarities, _ = await self._search.similarities(
+                owner_id=self._owner_id, project_id=self._project_id, query=intent
+            )
+        except Exception:  # an embedding outage must never break the model's own search
+            return {}
+        return dict(similarities)
+
     async def discover_capabilities(self, intent: str, explicit_id: str = "") -> dict[str, Any]:
+        similarities = await self._similarities(intent, explicit_id)
         result = await self._service.discover(
             DiscoveryRequest(
                 owner_id=self._owner_id,
@@ -44,6 +62,7 @@ class GovernedSkillDiscoveryTools:
                 permission_decisions=self._decisions,
                 context_budget=self._budget,
                 disabled_ids=self._disabled_ids,
+                similarities=similarities,
             )
         )
         self._selected = {item.revision_id for item in result.selected}
