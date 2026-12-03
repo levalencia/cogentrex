@@ -378,6 +378,27 @@ def test_a_warning_can_be_accepted_and_the_skill_then_promoted(client: TestClien
     assert promoted.json()["status"] == "installed"
 
 
+def test_a_skill_that_was_never_scanned_has_no_warning_to_accept(client: TestClient) -> None:
+    cid = _seed(client, _skill())
+
+    response = client.post(f"{BASE}/catalog/{cid}/accept-warning", json={"reason": "reviewed"})
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "not_scanned"
+
+
+def test_accepting_does_not_change_a_clean_scan_into_something_else(client: TestClient) -> None:
+    """A pass has no warning to accept; accepting it must not invent an acceptance record on it."""
+    cid = _seed(client, _skill())
+    client.post(f"{BASE}/catalog/{cid}/scan")
+
+    client.post(f"{BASE}/catalog/{cid}/accept-warning", json={"reason": "reviewed"})
+    detail = client.get(f"{BASE}/catalog/{cid}").json()
+
+    assert detail["status"] == "verified"
+    assert detail["scans"][0]["verdict"] == "pass"
+
+
 @pytest.mark.parametrize("reason", ["", "   ", "x" * 1001])
 def test_an_acceptance_needs_a_real_reason(client: TestClient, reason: str) -> None:
     cid = _warn_entry(client)

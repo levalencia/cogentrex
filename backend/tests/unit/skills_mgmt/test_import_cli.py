@@ -158,6 +158,55 @@ def test_a_symlink_that_escapes_the_checkout_is_not_followed(tmp_path: Path) -> 
     assert [p.relative_to(repo).as_posix() for p in discover_skill_files(repo)] == ["a/SKILL.md"]
 
 
+def test_a_skill_md_that_is_itself_a_symlink_to_a_file_outside_is_not_imported(
+    tmp_path: Path,
+) -> None:
+    """The directory walk does not follow symlinked directories; a symlinked FILE needs its own check."""
+    outside = tmp_path / "outside.md"
+    outside.write_text(GOOD.format(name="evil"), encoding="utf-8")
+    repo = make_repo(tmp_path, {"a/SKILL.md": GOOD.format(name="a")})
+    (repo / "b").mkdir()
+    (repo / "b" / "SKILL.md").symlink_to(outside)
+
+    assert [p.relative_to(repo).as_posix() for p in discover_skill_files(repo)] == ["a/SKILL.md"]
+    assert [i.display_name for i in build_plan(repo, repo_name="o/r").importable] == ["a"]
+
+
+def test_a_symlinked_reference_file_is_not_read_into_the_skill(tmp_path: Path) -> None:
+    secret = tmp_path / "secret.md"
+    secret.write_text("TOP-SECRET-CONTENT", encoding="utf-8")
+    repo = make_repo(tmp_path, {"a/SKILL.md": GOOD.format(name="a"), "a/references/ok.md": "fine"})
+    (repo / "a" / "references" / "leak.md").symlink_to(secret)
+
+    plan = build_plan(repo, repo_name="o/r")
+
+    assert plan.importable[0].references == {"references/ok.md": "fine"}
+    assert "TOP-SECRET-CONTENT" not in repr(plan.importable[0])
+
+
+def test_the_walk_stops_early_once_the_limit_is_reached(tmp_path: Path, monkeypatch) -> None:
+    """The limit is also a COST bound: on a huge tree the walk must not visit every directory."""
+    import os as real_os
+
+    repo = make_repo(
+        tmp_path, {f"s{i:02}/SKILL.md": GOOD.format(name=f"s{i:02}") for i in range(30)}
+    )
+    visited = {"dirs": 0}
+    real_walk = real_os.walk
+
+    def counting_walk(*args, **kwargs):
+        for entry in real_walk(*args, **kwargs):
+            visited["dirs"] += 1
+            yield entry
+
+    monkeypatch.setattr("app.cli.import_skills.os.walk", counting_walk)
+
+    found = discover_skill_files(repo, limit=3)
+
+    assert len(found) == 3
+    assert visited["dirs"] < 15  # 31 directories exist; stopping early visits a handful
+
+
 def test_a_limit_bounds_how_many_files_are_considered(tmp_path: Path) -> None:
     repo = make_repo(
         tmp_path, {f"s{i:02}/SKILL.md": GOOD.format(name=f"s{i:02}") for i in range(10)}

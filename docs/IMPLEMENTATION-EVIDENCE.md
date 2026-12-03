@@ -167,11 +167,25 @@ Two direct observations were recorded for the pre-merge candidate and remain val
 These observations do not establish public deployment, broad skill-selection
 quality, arbitrary repository trust, or external production readiness.
 
-## Skills management: import, scan, trial and test bench (current Alembic head)
+## Skills management: import, scan, requirements and install (current Alembic head)
 
 The current Alembic head is `20260930_31`. It adds four tables: `skill_catalog` (imported skills with
 provenance, status and the translated SKILL.md), `skill_catalog_tags` (tags with their origin, indexed for
-filtering), `skill_scans` (one row per scan) and `skill_bench_runs` (bench evidence).
+filtering), `skill_scans` (one row per scan) and `skill_bench_runs` (bench evidence; **no code writes to it
+yet**, see "Not built").
+
+### What exists
+
+| Piece | Where | What it guarantees |
+| --- | --- | --- |
+| Safety scanner | `backend/app/skills/importer/scanner.py` | Pattern checks with a verdict (pass / warn / dangerous), excerpts redacted, bounded. **A check for known risky patterns, not a guarantee.** |
+| Importer | `backend/app/skills/importer/normalize.py` | Body byte-for-byte unchanged; unknown header fields kept as inert data; provenance certain, author/licence only when declared; a file that cannot be imported is skipped WITH A REASON. |
+| Catalog repository | `backend/app/skills/catalog_repository.py` | Owner-scoped; same source twice changes nothing; dangerous is final; promotion goes through the existing install path as `allowlisted`, never `verified`; a name already installed from another entry is refused. |
+| Requirements | `backend/app/skills/readiness.py`, `facts.py` | Per-project, from live facts, never cached. A skill describes what it needs and never grants a tool. |
+| API | `backend/app/routes/skills_admin.py` (`/api/skills-admin`) | Administrators only on every route; list never carries a skill body; state changes are audited without skill text. |
+| Enable gate | `backend/app/routes/skills.py` (`_require_ready`) | An installed catalog skill whose needs are not met cannot be ENABLED in that project (409). Disabling is never blocked; bundled skills are unaffected. |
+| CLI | `backend/app/cli/import_skills.py` | The only way skills enter the catalog. Dry-run by default; `--apply` needs `--owner-email`; the source must be a clean git checkout. |
+| Page | `frontend/src/routes/skills/+page.svelte` | Admin-only `/skills`: catalog, filters, detail, per-project requirements, scan, accept, install. |
 
 What is enforced by the DATABASE, not by application code:
 
@@ -181,16 +195,34 @@ What is enforced by the DATABASE, not by application code:
 - status, provenance quality, tag origin and bench kind are closed sets; a commit is exactly 40 characters;
 - bench runs record whether they were `mock`, and the column is mandatory.
 
-What is verified, and what is not:
+### Evidence
 
-- Verified by deterministic tests: the scanner (rules, precision, bounds, logging), the importer, and the
-  migration on SQLite, including downgrade and round trip.
-- Corpus: 100 real skills from agent-god-mode and mattpocock/skills are pinned by commit and sha256
-  (`backend/tests/fixtures/skill_corpus/manifest.json`); the skill text is not stored in the repository and the
-  tests skip when the pinned checkouts are absent. The corpus contains **no malicious skill**: the real skills
-  prove the false-positive direction, and the dangerous path is proven with synthetic attacks labelled as such.
-- **Not verified:** the migration on PostgreSQL (SQLite only so far), scanner recall against real attacks, and the
-  quality of any imported skill with a live model.
+- **Corpus:** 100 real skills from agent-god-mode and mattpocock/skills, pinned by commit and sha256
+  (`backend/tests/fixtures/skill_corpus/manifest.json`). The skill text is not stored in the repository; the
+  tests skip when the pinned checkouts are absent. 0 are wrongly called dangerous; 20 with no front matter and
+  20 with broken YAML are skipped with the right reason; the other 60 import and parse.
+- **Real dry run** of the CLI on agent-god-mode @ `fa638b9` (a clean clone: the working checkout has one
+  edited file, which the CLI correctly refuses): 2,642 files considered, 2,586 importable, 56 skipped
+  (34 `no_frontmatter`, 22 `invalid_yaml`), 235 names shared by several files, so only one of each can be
+  installed.
+- **Tests:** scanner 84, importer 79, migration 57, repository 58, readiness 61, API 73, CLI 39,
+  registry-drift 2 (backend); client 35, page 29 (vitest); 12 browser specs in real Chromium.
+- **Mutation checks** (a copy of the code is changed on purpose and the tests must fail): scanner 12/12,
+  importer 22/22, repository 22/22, readiness 24/24. API and CLI: see the commit message and the run log.
+- **Bugs found by testing, not by reading:** a promoted skill with an existing name would have silently
+  become "revision 2" of an unrelated skill; an empty tool set was read as "unset"; structlog's
+  `cache_logger_on_first_use` hid events from tests (logging now resolves at call time); and, by looking at
+  screenshots, the sidebar entry was missing and the action feedback rendered below the fold.
+
+### Not built, not verified
+
+- **Trial mode** (running a skill in a chat without installing it) and the **test bench** (with/without
+  comparison, trigger test, scorecard) are **not built**. `skill_bench_runs` exists but nothing writes to it.
+- **Not verified:** the migration on PostgreSQL (SQLite only so far); scanner recall against real attacks (the
+  corpus has no malicious skill, so the dangerous path is proven with synthetic attacks only); the quality of
+  any imported skill with a live model; nothing has run against the deployed environment.
+- **No skill has been imported into any real database.** The CLI has only done a dry run.
+- Installing a skill does not enable it anywhere; enabling is a separate per-project step.
 
 ## Quality gates
 
