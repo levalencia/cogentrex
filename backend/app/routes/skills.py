@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.security.auth import get_current_user, require_admin
 from app.security.dependencies import enforce_rate_limit
+from app.skills._log import logger
 from app.skills.builder import ReferenceFile, SkillBuildError, build_skill
 from app.skills.bundled import COGENTREX_OWNER_ID
 from app.skills.catalog import SkillCatalogProvider
@@ -81,6 +82,8 @@ class SkillCreateRequest(StrictModel):
     triggers: list[str] = Field(default_factory=list, max_length=32)
     negative_triggers: list[str] = Field(default_factory=list, max_length=32)
     references: list[ReferenceFileIn] = Field(default_factory=list, max_length=32)
+    # Unlocks a scan WARNING only. A dangerous verdict can never be unlocked by anything.
+    accept_warnings_reason: str | None = Field(default=None, max_length=1000)
 
 
 class ProjectSearchRequest(StrictModel):
@@ -201,6 +204,79 @@ async def search(
     return merged[: body.limit]
 
 
+async def _scan_before_create(
+    request: Request, user: dict[str, Any], body: SkillCreateRequest, built: Any
+) -> None:
+    """The same safety scan an imported skill gets. Dangerous is final; a warning needs a reason.
+
+    Runs BEFORE anything is stored, so a refusal never leaves a half-written package.
+    """
+    from app.skills.importer.scanner import Verdict, scan_bundle
+
+    report = scan_bundle(
+        skill_md=built.parsed.raw_content,
+        references=built.references,
+        skill_name=body.name,
+    )
+    reason = (body.accept_warnings_reason or "").strip()
+    who = str(user.get("username") or user["user_id"])
+    findings = [
+        {
+            "kind": f.kind,
+            "severity": f.severity.value,
+            "file": f.file,
+            "line": f.line,
+            "excerpt": f.excerpt,
+            "documentation": f.documentation,
+        }
+        for f in report.findings
+    ]
+    emit = logger.warning if report.verdict is Verdict.DANGEROUS else logger.info
+    emit(
+        "skill_create_scanned",
+        verdict=report.verdict.value,
+        findings=len(report.findings),
+        references=len(built.references),
+    )
+
+    async def audit(result: str) -> None:
+        await request.app.state.audit_logger.log(
+            agent_id=who,
+            action="skill.create",
+            resource=body.name,
+            parameters={"verdict": report.verdict.value, "findings": len(report.findings)},
+            result=result,
+            security_level="info" if result in {"success", "warning_accepted"} else "warning",
+        )
+
+    if report.verdict is Verdict.DANGEROUS:
+        await audit("refused_dangerous")
+        raise HTTPException(
+            422,
+            detail={
+                "code": "skill_blocked",
+                "verdict": report.verdict.value,
+                "message": "The safety scan found a dangerous pattern. This cannot be overridden.",
+                "findings": findings,
+            },
+        )
+    if report.verdict is Verdict.WARN:
+        if not reason:
+            await audit("refused_warning")
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "skill_warning",
+                    "verdict": report.verdict.value,
+                    "message": (
+                        "The safety scan found warnings. Read them, then confirm with a reason."
+                    ),
+                    "findings": findings,
+                },
+            )
+        await audit("warning_accepted")
+
+
 @router.post(
     "",
     response_model=CatalogItem,
@@ -232,6 +308,7 @@ async def create_skill(
         )
     except SkillBuildError as exc:
         raise HTTPException(422, detail={"code": "invalid_skill", "message": str(exc)}) from None
+    await _scan_before_create(request, user, body, built)
     installed = await _repo(request).install(
         owner_id=user["user_id"],
         parsed=built.parsed,
