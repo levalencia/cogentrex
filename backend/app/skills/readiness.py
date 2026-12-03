@@ -18,9 +18,9 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-import structlog
+from app.skills._log import logger as _logger
 
-logger = structlog.get_logger()
+logger = _logger
 
 MAX_NEEDS = 64
 

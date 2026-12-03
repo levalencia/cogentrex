@@ -1,0 +1,339 @@
+# ruff: noqa: B008
+"""Skills management API: catalog, detail, requirements, scan, accept and promote (admins only).
+
+Tests: ``tests/unit/skills_mgmt/test_catalog_api.py``. Skill text becomes prompt text, so who may
+decide what gets installed is a security decision: every route requires an administrator and
+everything is scoped to the caller's own catalog. The list never carries a skill body; every state
+change is audited without skill text; ``dangerous`` is final and a warning needs a named person and
+a reason.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Annotated, Any, Literal, cast
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.security.auth import get_current_user, require_admin
+from app.security.dependencies import enforce_rate_limit
+from app.skills._log import logger as _logger
+from app.skills.catalog_repository import (
+    CatalogError,
+    CatalogRepository,
+    NotPromotableError,
+)
+from app.skills.facts import DEFAULT_NATIVE_TOOLS, build_project_facts
+from app.skills.importer.scanner import scan_bundle
+from app.skills.parser import parse_skill_markdown
+from app.skills.readiness import evaluate_requirements
+
+logger = _logger
+router = APIRouter(
+    prefix="/api/skills-admin",
+    tags=["skills-admin"],
+    dependencies=[Depends(require_admin)],
+)
+
+ProjectId = Annotated[
+    str, Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$")
+]
+Status = Literal["imported", "needs_review", "blocked", "verified", "installed"]
+
+
+class Reason(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reason: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("a reason must not be blank")
+        return value.strip()
+
+
+def _catalog(request: Request) -> CatalogRepository:
+    return cast(CatalogRepository, request.app.state.skill_catalog)
+
+
+async def _limit(request: Request, user: dict[str, Any], action: str) -> None:
+    await enforce_rate_limit(request, user, f"skills_{action}")
+
+
+async def _audit(
+    request: Request, user: dict[str, Any], action: str, catalog_id: str, result: str
+) -> None:
+    """Who did what to which entry. Never skill text, never a reason."""
+    await request.app.state.audit_logger.log(
+        agent_id=str(user.get("username") or user["user_id"]),
+        action=action,
+        resource=catalog_id,
+        parameters={},
+        result=result,
+        security_level="info" if result == "success" else "warning",
+    )
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail="Catalog entry not found")
+
+
+def _summary(item: Any) -> dict[str, Any]:
+    return {
+        "catalog_id": item.catalog_id,
+        "display_name": item.display_name,
+        "description": item.description,
+        "repo": item.repo,
+        "path": item.path,
+        "status": item.status,
+        "provenance_quality": item.provenance_quality,
+        "declared_author": item.declared_author,
+        "declared_license": item.declared_license,
+        "license_warning": item.license_warning,
+        "needs_mcp": list(item.needs_mcp),
+        "needs_tools": list(item.needs_tools),
+        "tags": list(item.tags),
+    }
+
+
+def _scan_view(scan: Any) -> dict[str, Any]:
+    return {
+        "id": scan.id,
+        "verdict": scan.verdict,
+        "scanner_version": scan.scanner_version,
+        "content_hash": scan.content_hash,
+        "truncated": scan.truncated,
+        "findings": json.loads(scan.findings_json),
+        "accepted_by": scan.accepted_by,
+        "accepted_reason": scan.accepted_reason,
+        "created_at": scan.created_at.isoformat(),
+    }
+
+
+@router.get("/catalog")
+async def list_catalog(
+    request: Request,
+    limit: int = Query(default=25, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    tag: str | None = Query(default=None, min_length=1, max_length=64),
+    collection: str | None = Query(default=None, min_length=1, max_length=64),
+    status: Status | None = None,
+    q: str | None = Query(default=None, max_length=500),
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    await _limit(request, user, "read")
+    page = await _catalog(request).list(
+        user["user_id"],
+        limit=limit,
+        offset=offset,
+        tag=tag,
+        collection=collection,
+        status=status,
+        q=q,
+    )
+    logger.info(
+        "skill_catalog_listed", owner=user["user_id"], total=page.total, returned=len(page.items)
+    )
+    return {
+        "items": [_summary(i) for i in page.items],
+        "total": page.total,
+        "limit": page.limit,
+        "offset": page.offset,
+    }
+
+
+@router.get("/tags")
+async def list_tags(
+    request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    await _limit(request, user, "read")
+    counts = await _catalog(request).tag_counts(user["user_id"])
+    return {"items": [{"tag": tag, "count": count} for tag, count in counts]}
+
+
+@router.get("/catalog/{catalog_id}")
+async def get_entry(
+    catalog_id: str, request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    await _limit(request, user, "read")
+    repo = _catalog(request)
+    try:
+        entry = await repo.get(user["user_id"], catalog_id)
+    except CatalogError:
+        raise _not_found() from None
+    scans = await repo.scans(user["user_id"], catalog_id)
+    tags = await repo.tags_for(user["user_id"], catalog_id)
+    return {
+        "catalog_id": entry.catalog_id,
+        "display_name": entry.display_name,
+        "description": entry.description,
+        "status": entry.status,
+        "skill_md": entry.skill_md,
+        "references": entry.references,
+        "extra_fields": entry.extra_fields,
+        "needs": entry.needs,
+        "attachments_skipped": entry.attachments,
+        "tags": [{"tag": tag, "origin": origin} for tag, origin in tags],
+        "provenance": {
+            "repo": entry.repo,
+            "commit": entry.commit_sha,
+            "path": entry.path,
+            "file_sha256": entry.file_sha256,
+            "url": entry.source_url,
+            "declared_author": entry.declared_author,
+            "declared_license": entry.declared_license,
+            "license_warning": entry.license_warning,
+            "quality": entry.provenance_quality,
+        },
+        "installed_revision_id": entry.installed_revision_id,
+        "promoted_by": entry.promoted_by,
+        "promotion_reason": entry.promotion_reason,
+        "scans": [_scan_view(s) for s in scans],
+    }
+
+
+@router.post("/catalog/{catalog_id}/scan")
+async def scan_entry(
+    catalog_id: str, request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    await _limit(request, user, "write")
+    repo = _catalog(request)
+    try:
+        entry = await repo.get(user["user_id"], catalog_id)
+    except CatalogError:
+        raise _not_found() from None
+    report = scan_bundle(
+        skill_md=entry.skill_md, references=entry.references, skill_name=entry.display_name
+    )
+    stored = await repo.record_scan(user["user_id"], catalog_id, report)
+    current = await repo.get(user["user_id"], catalog_id)
+    await _audit(request, user, "skill_catalog_scan", catalog_id, "success")
+    view = _scan_view(stored)
+    return {**view, "status": current.status}
+
+
+@router.post("/catalog/{catalog_id}/accept-warning")
+async def accept_warning(
+    catalog_id: str,
+    body: Reason,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    await _limit(request, user, "write")
+    repo = _catalog(request)
+    try:
+        await repo.get(user["user_id"], catalog_id)
+    except CatalogError:
+        raise _not_found() from None
+    scans = await repo.scans(user["user_id"], catalog_id)
+    if not scans:
+        raise HTTPException(
+            status_code=409, detail={"code": "not_scanned", "message": "scan first"}
+        )
+    try:
+        accepted = await repo.accept_warning(
+            user["user_id"],
+            catalog_id,
+            scans[0].id,
+            admin_id=str(user.get("username") or user["user_id"]),
+            reason=body.reason,
+        )
+    except CatalogError as exc:
+        await _audit(request, user, "skill_catalog_accept_warning", catalog_id, "refused")
+        raise HTTPException(
+            status_code=409, detail={"code": "not_acceptable", "message": str(exc)}
+        ) from None
+    await _audit(request, user, "skill_catalog_accept_warning", catalog_id, "success")
+    return _scan_view(accepted)
+
+
+@router.post("/catalog/{catalog_id}/promote")
+async def promote_entry(
+    catalog_id: str,
+    body: Reason,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    await _limit(request, user, "write")
+    repo = _catalog(request)
+    try:
+        entry = await repo.promote(
+            user["user_id"],
+            catalog_id,
+            admin_id=str(user.get("username") or user["user_id"]),
+            reason=body.reason,
+        )
+    except NotPromotableError as exc:
+        await _audit(request, user, "skill_catalog_promote", catalog_id, "refused")
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": str(exc)}
+        ) from None
+    except CatalogError:
+        raise _not_found() from None
+    await _audit(request, user, "skill_catalog_promote", catalog_id, "success")
+    return {
+        "catalog_id": entry.catalog_id,
+        "status": entry.status,
+        "installed_revision_id": entry.installed_revision_id,
+        "promoted_by": entry.promoted_by,
+        "promotion_reason": entry.promotion_reason,
+    }
+
+
+@router.get("/catalog/{catalog_id}/requirements")
+async def requirements(
+    catalog_id: str,
+    request: Request,
+    project_id: ProjectId,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Readiness of this skill in ONE project, from live facts (never cached)."""
+    await _limit(request, user, "read")
+    try:
+        entry = await _catalog(request).get(user["user_id"], catalog_id)
+    except CatalogError:
+        raise _not_found() from None
+    facts = await build_project_facts(
+        owner_id=user["user_id"],
+        project_id=project_id,
+        preferences=request.app.state.capability_preferences,
+        mcp_repository=request.app.state.mcp_repository,
+        native_tools=_native_tools(request),
+    )
+    result = evaluate_requirements(
+        mcp_servers=tuple(entry.needs.get("mcp_servers", ())),
+        tools=tuple(entry.needs.get("tools", ())),
+        facts=facts,
+    )
+    return {
+        "project_id": result.project_id,
+        "ready": result.ready,
+        "can_enable": result.can_enable,
+        "can_trial": result.can_trial,
+        "blocking_reason": result.blocking_reason,
+        "summary": result.summary,
+        "truncated": result.truncated,
+        "advisory": result.advisory,
+        "needs": [
+            {
+                "kind": n.kind,
+                "label": n.label,
+                "state": n.state.value,
+                "reason": n.reason,
+                "resolves_to": n.resolves_to,
+                "fix": n.fix,
+            }
+            for n in result.needs
+        ],
+    }
+
+
+def _native_tools(request: Request) -> frozenset[str]:
+    """The native tools that exist. An EMPTY set is a real answer ("none exist"), not "unset"."""
+    configured = getattr(request.app.state, "native_tool_ids", None)
+    return DEFAULT_NATIVE_TOOLS if configured is None else frozenset(configured)
+
+
+__all__ = ["parse_skill_markdown", "router"]

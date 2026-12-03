@@ -16,9 +16,9 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-import structlog
+from app.skills._log import logger as _logger
 
-logger = structlog.get_logger()
+logger = _logger
 
 SCANNER_VERSION = "1.0.0"
 MAX_FINDINGS = 200

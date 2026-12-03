@@ -459,6 +459,48 @@ async def _degraded(service: SkillSearchService, matches: list[Any]) -> bool:
     return (not matches) and not service.vectors_usable
 
 
+async def _require_ready(
+    request: Request, owner_id: str, project_id: str, revision_id: str
+) -> None:
+    """A skill that came through the catalog cannot be ENABLED where its tools do not exist.
+
+    Only skills with a catalog entry are checked: the ten bundled skills declare descriptive
+    capability ids that never mapped to tools, and disabling is never blocked.
+    """
+    from app.skills.facts import DEFAULT_NATIVE_TOOLS, build_project_facts
+    from app.skills.readiness import evaluate_requirements
+
+    entry = await request.app.state.skill_catalog.by_revision(owner_id, revision_id)
+    if entry is None:
+        return
+    configured = getattr(request.app.state, "native_tool_ids", None)
+    facts = await build_project_facts(
+        owner_id=owner_id,
+        project_id=project_id,
+        preferences=request.app.state.capability_preferences,
+        mcp_repository=request.app.state.mcp_repository,
+        native_tools=DEFAULT_NATIVE_TOOLS if configured is None else frozenset(configured),
+    )
+    result = evaluate_requirements(
+        mcp_servers=tuple(entry.needs.get("mcp_servers", ())),
+        tools=tuple(entry.needs.get("tools", ())),
+        facts=facts,
+    )
+    if not result.can_enable:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "skill_not_ready",
+                "message": result.blocking_reason or "the skill's requirements are not met",
+                "needs": [
+                    {"label": n.label, "state": n.state.value, "reason": n.reason}
+                    for n in result.needs
+                    if n.state.value != "ready"
+                ],
+            },
+        )
+
+
 @router.put("/projects/{project_id}/{package_id}", response_model=CatalogItem)
 async def bind(
     project_id: ProjectId,
@@ -481,6 +523,8 @@ async def bind(
             raise HTTPException(409, detail={"code": "skill_not_approved"})
         if revision_owner_id == COGENTREX_OWNER_ID and revision.trust_state != "verified":
             raise HTTPException(409, detail={"code": "bundled_skill_not_verified"})
+        if body.enabled and revision_owner_id != COGENTREX_OWNER_ID:
+            await _require_ready(request, user["user_id"], project_id, revision.id)
         await _repo(request).bind(
             owner_id=user["user_id"],
             project_id=project_id,

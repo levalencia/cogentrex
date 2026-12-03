@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-import structlog
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -29,12 +28,13 @@ from app.services.db_store import (
     SkillCatalogTagRow,
     SkillScanRow,
 )
+from app.skills._log import logger as _logger
 from app.skills.importer.normalize import ImportedSkill
 from app.skills.importer.scanner import ScanReport, Verdict
 from app.skills.parser import SkillParseError, parse_skill_markdown
 from app.skills.persistence import SkillConflictError, SkillRepository
 
-logger = structlog.get_logger()
+logger = _logger
 
 MAX_PAGE = 1000
 MAX_REASON = 1000
@@ -267,6 +267,17 @@ class CatalogRepository:
             if row is None:
                 raise CatalogError("catalog entry not found")
             return _entry(row)
+
+    async def by_revision(self, owner_id: str, revision_id: str) -> CatalogEntry | None:
+        """The catalog entry that produced an installed revision, or None for any other skill."""
+        async with self._sessions() as session:
+            row = await session.scalar(
+                select(SkillCatalogRow).where(
+                    SkillCatalogRow.owner_id == owner_id,
+                    SkillCatalogRow.installed_revision_id == revision_id,
+                )
+            )
+            return None if row is None else _entry(row)
 
     async def tags_for(self, owner_id: str, catalog_id: str) -> list[tuple[str, str]]:
         async with self._sessions() as session:

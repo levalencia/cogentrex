@@ -17,12 +17,12 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Any
 
-import structlog
 import yaml
 
+from app.skills._log import logger as _logger
 from app.skills.parser import MAX_REFERENCES, MAX_SKILL_BYTES, SkillParseError, parse_skill_markdown
 
-logger = structlog.get_logger()
+logger = _logger
 
 MAX_REFERENCE_FILE_BYTES = 65_536
 MAX_TAGS = 32
