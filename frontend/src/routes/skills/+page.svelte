@@ -6,24 +6,34 @@
   import { listProjects, type Project } from '$lib/projects';
   import {
     NEED_STATE_LABEL,
+    SORT_OPTIONS,
+    SOURCE_ERROR_LABEL,
     STATUS_LABEL,
     SkillsAdminError,
     acceptWarning,
+    addSource,
     canPromote,
+    deleteSource,
+    describeSync,
     getEntry,
     getRequirements,
+    isValidRepo,
     listCatalog,
+    listSources,
     listTags,
     promoteEntry,
     provenanceLine,
     scanEntry,
+    syncSource,
     type CatalogItem,
     type EntryDetail,
     type Requirements,
+    type SortName,
+    type Source,
     type Status,
     type TagCount,
   } from '$lib/skills-admin';
-  import { AlertTriangle, CheckCircle2, Library, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-svelte';
+  import { AlertTriangle, CheckCircle2, GitBranch, Library, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-svelte';
 
   const PAGE_SIZE = 24;
   const STATUSES: Status[] = ['imported', 'needs_review', 'blocked', 'verified', 'installed'];
@@ -38,6 +48,20 @@
   let q = $state('');
   let tag = $state('');
   let status = $state<Status | ''>('');
+  let sourceFilter = $state('');
+  let sort = $state<SortName>('name');
+
+  // Registered sources (GitHub repositories). Failing to load them must never break the catalog below.
+  let sources = $state<Source[]>([]);
+  let sourcesError = $state('');
+  let newRepo = $state('');
+  let newRef = $state('main');
+  let sourceBusy = $state<string | null>(null); // the id being synced/removed, or 'add'
+  let sourceNotice = $state('');
+  let sourceTone = $state<'ok' | 'warn' | 'bad'>('ok');
+  let confirmRemove = $state<Source | null>(null);
+  let cardBusy = $state<string | null>(null); // catalog id of the card whose action is running
+  let cardError = $state('');
 
   let projects = $state<Project[]>([]);
   let projectId = $state('default');
@@ -52,6 +76,10 @@
   let reason = $state('');
   let showBody = $state(false);
 
+  const repoOk = $derived(isValidRepo(newRepo));
+  const repoHelp = $derived(
+    newRepo.trim() && !repoOk ? 'Use the form owner/name, for example levalencia/agent-god-mode.' : '',
+  );
   const pages = $derived(Math.max(1, Math.ceil(total / PAGE_SIZE)));
   const pageNumber = $derived(Math.floor(offset / PAGE_SIZE) + 1);
   const promotable = $derived(detail ? canPromote(detail.status, detail.scans) : false);
@@ -64,7 +92,15 @@
     loading = true;
     error = '';
     try {
-      const result = await listCatalog({ limit: PAGE_SIZE, offset, q, tag, status });
+      const result = await listCatalog({
+        limit: PAGE_SIZE,
+        offset,
+        q,
+        tag,
+        status,
+        sourceId: sourceFilter,
+        sort,
+      });
       items = result.items;
       total = result.total;
     } catch (e) {
@@ -73,6 +109,96 @@
       total = 0;
     }
     loading = false;
+  }
+
+  async function loadSources() {
+    sourcesError = '';
+    try {
+      sources = (await listSources()).items;
+    } catch (e) {
+      sources = [];
+      sourcesError = e instanceof Error ? e.message : 'Could not load the sources';
+    }
+  }
+
+  function say(message: string, tone: 'ok' | 'warn' | 'bad') {
+    sourceNotice = message;
+    sourceTone = tone;
+  }
+
+  async function doAddSource() {
+    if (!repoOk || sourceBusy) return;
+    sourceBusy = 'add';
+    sourceNotice = '';
+    try {
+      const { created } = await addSource(newRepo, newRef);
+      say(created ? `Source ${newRepo.trim()} added. Sync it to see what it holds.` : `${newRepo.trim()} was already registered.`, 'ok');
+      newRepo = '';
+      await loadSources();
+    } catch (e) {
+      say(e instanceof Error ? e.message : 'Could not add the source', 'bad');
+    }
+    sourceBusy = null;
+  }
+
+  async function doSync(source: Source) {
+    if (sourceBusy) return;
+    sourceBusy = source.id;
+    sourceNotice = '';
+    try {
+      const r = await syncSource(source.id);
+      if (r.ok) {
+        const reasons = Object.entries(r.skip_reasons).map(([k, n]) => `${n} ${k.replaceAll('_', ' ')}`).join(', ');
+        say(
+          `Synced ${source.repo} at ${(r.commit ?? '').slice(0, 7)}: ${r.created} new, ${r.already_present} already there, ${r.skipped} skipped${reasons ? ` (${reasons})` : ''}. Nothing was scanned or installed.`,
+          'ok',
+        );
+      } else {
+        say(`Sync failed: ${SOURCE_ERROR_LABEL[r.error_code ?? ''] ?? 'the sync failed'}.`, 'bad');
+      }
+      await Promise.all([loadSources(), loadList(), loadTags()]);
+    } catch (e) {
+      say(e instanceof Error ? e.message : 'Could not sync the source', 'bad');
+    }
+    sourceBusy = null;
+  }
+
+  async function doRemove(source: Source) {
+    if (sourceBusy) return;
+    sourceBusy = source.id;
+    confirmRemove = null;
+    try {
+      const r = await deleteSource(source.id);
+      if (sourceFilter === source.id) sourceFilter = '';
+      say(`Source removed. ${r.entries_detached} skills were kept.`, 'ok');
+      await Promise.all([loadSources(), loadList()]);
+    } catch (e) {
+      say(e instanceof Error ? e.message : 'Could not remove the source', 'bad');
+    }
+    sourceBusy = null;
+  }
+
+  const syncLabel = (s: Source) =>
+    sourceBusy === s.id ? 'Syncing…' : s.last_status === 'never' ? 'Sync' : 'Sync again';
+
+  function showSkillsOf(source: Source) {
+    sourceFilter = source.id;
+    applyFilters();
+  }
+
+  /** Verify straight from a card. It runs the same scan; it never installs. */
+  async function verifyFromCard(item: CatalogItem) {
+    if (cardBusy) return;
+    cardBusy = item.catalog_id;
+    cardError = '';
+    try {
+      await scanEntry(item.catalog_id);
+      await Promise.all([loadList(), loadTags(), loadSources()]);
+      if (selectedId === item.catalog_id) await loadDetail(item.catalog_id, true);
+    } catch (e) {
+      cardError = e instanceof Error ? e.message : 'Could not scan the skill';
+    }
+    cardBusy = null;
   }
 
   async function loadTags() {
@@ -179,7 +305,7 @@
       projects = [];
     }
     const wanted = $page.url.searchParams.get('skill');
-    await Promise.all([loadList(), loadTags()]);
+    await Promise.all([loadList(), loadTags(), loadSources()]);
     if (wanted) select(wanted);
   });
 </script>
@@ -192,16 +318,89 @@
       <Library size={22} strokeWidth={2} />
       <h1>Skill intake</h1>
     </div>
-    <button class="ghost" onclick={() => { void loadList(); void loadTags(); }} aria-label="Refresh the catalog">
+    <button class="ghost" onclick={() => { void loadList(); void loadTags(); void loadSources(); }} aria-label="Refresh the catalog">
       <RefreshCw size={14} /> Refresh
     </button>
   </header>
 
   <p class="lede">
-    Skills imported from pinned repositories. Importing does not trust anything: scan a skill, read what
-    it needs, then install it with a reason. Installing does not enable it in any project: that happens
-    per project in <a href="/settings">Project settings</a>.
+    Skills come from GitHub repositories you register as <strong>sources</strong>. Syncing a source lists
+    what it holds; it does not trust anything. Verify a skill, read what it needs, then install it with
+    a reason. Installing does not enable it in any project: that happens per project in
+    <a href="/settings">Project settings</a>.
   </p>
+
+  <section class="sources" aria-label="Sources" data-testid="sources-panel">
+    <h2><GitBranch size={15} /> Sources</h2>
+
+    {#if sourcesError}
+      <p class="notice bad" role="alert" data-testid="sources-error"><AlertTriangle size={14} /> {sourcesError}</p>
+    {/if}
+
+    {#if !sourcesError && sources.length === 0}
+      <p class="hint" data-testid="sources-empty">
+        <strong>No sources yet.</strong> Add a public GitHub repository as <code>owner/name</code>, for example
+        <code>levalencia/agent-god-mode</code>. Only github.com is ever contacted, and only that repository's text files are read.
+      </p>
+    {/if}
+
+    <ul class="source-list">
+      {#each sources as s (s.id)}
+        <li class="source-row" data-testid="source-row" data-status={s.last_status}>
+          <div class="source-main">
+            <a href={s.url} target="_blank" rel="noreferrer noopener"><strong>{s.repo}</strong></a>
+            <span class="pill">{s.ref}</span>
+            <span class="meta">{s.entries} in the catalog · {s.installed} installed</span>
+          </div>
+          <p class="meta sync-line {s.last_status}">{describeSync(s)}</p>
+          <div class="source-actions">
+            <!-- The accessible name STARTS with the visible text ("label in name"), then says which repo. -->
+            <button class="primary" onclick={() => doSync(s)} disabled={sourceBusy !== null} aria-label={`${syncLabel(s)} ${s.repo}`}>
+              {syncLabel(s)}
+            </button>
+            <button class="ghost" onclick={() => showSkillsOf(s)} aria-label={`Show skills of ${s.repo}`}>Show skills</button>
+            <button class="ghost" onclick={() => (confirmRemove = s)} disabled={sourceBusy !== null} aria-label={`Remove ${s.repo}`}>Remove</button>
+          </div>
+        </li>
+      {/each}
+    </ul>
+
+    {#if confirmRemove}
+      <div class="confirm" role="alertdialog" aria-label="Confirm removing the source" data-testid="source-confirm">
+        <p>
+          Remove <strong>{confirmRemove.repo}</strong>? Its {confirmRemove.entries} skills are kept in the catalog
+          (installed ones stay installed); only the link to this source goes.
+        </p>
+        <div class="actions">
+          <button class="primary" onclick={() => confirmRemove && doRemove(confirmRemove)}>Yes, remove</button>
+          <button class="ghost" onclick={() => (confirmRemove = null)}>Cancel</button>
+        </div>
+      </div>
+    {/if}
+
+    <form
+      class="add-source"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void doAddSource();
+      }}
+    >
+      <input
+        placeholder="owner/name"
+        bind:value={newRepo}
+        aria-label="GitHub repository"
+        autocomplete="off"
+        spellcheck="false"
+        data-testid="source-repo-input"
+      />
+      <input placeholder="branch or tag" bind:value={newRef} aria-label="Branch or tag" spellcheck="false" class="ref" />
+      <button class="primary" type="submit" disabled={!repoOk || sourceBusy !== null} data-testid="source-add">
+        {sourceBusy === 'add' ? 'Adding…' : 'Add source'}
+      </button>
+    </form>
+    {#if repoHelp}<p class="meta warn" data-testid="source-repo-help">{repoHelp}</p>{/if}
+    {#if sourceNotice}<p class="notice {sourceTone}" role={sourceTone === 'bad' ? 'alert' : 'status'} data-testid="source-notice" data-tone={sourceTone}>{sourceNotice}</p>{/if}
+  </section>
 
   <section class="filters" aria-label="Filters">
     <input
@@ -215,6 +414,14 @@
     <select bind:value={status} onchange={applyFilters} aria-label="Filter by status" data-testid="skills-status">
       <option value="">Any status</option>
       {#each STATUSES as s (s)}<option value={s}>{STATUS_LABEL[s]}</option>{/each}
+    </select>
+    <select bind:value={sourceFilter} onchange={applyFilters} aria-label="Filter by source" data-testid="skills-source">
+      <option value="">Any source</option>
+      {#each sources as s (s.id)}<option value={s.id}>{s.ref === 'main' ? s.repo : `${s.repo}@${s.ref}`}</option>{/each}
+      <option value="none">Command line imports</option>
+    </select>
+    <select bind:value={sort} onchange={applyFilters} aria-label="Sort skills" data-testid="skills-sort">
+      {#each SORT_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
     </select>
     <button class="primary" onclick={applyFilters}>Search</button>
     <div class="chips" aria-label="Popular tags">
@@ -239,15 +446,20 @@
       {#if !loading && !error && items.length === 0}
         <div class="empty" data-testid="skills-empty">
           <p><strong>Nothing here yet.</strong></p>
-          <p>Skills enter the catalog from the command line, never by upload:</p>
+          <p>Add a GitHub source above and press <strong>Sync</strong>: its skills appear here as “Imported, not scanned”.</p>
+          <p>Or from the command line, with a local checkout:</p>
           <pre>uv run python -m app.cli.import_skills --source &lt;checkout&gt; --repo owner/name</pre>
           <p>That command is a dry run until you add <code>--apply</code>.</p>
         </div>
       {/if}
 
+      {#if cardError}<p class="notice bad" role="alert" data-testid="card-error"><AlertTriangle size={14} /> {cardError}</p>{/if}
+
       <div class="grid">
         {#each items as item (item.catalog_id)}
-          <button
+          <!-- The whole card selects on click. The skill NAME is a real button, so the keyboard has its own path. -->
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+          <article
             class="card"
             class:selected={selectedId === item.catalog_id}
             onclick={() => select(item.catalog_id)}
@@ -255,17 +467,33 @@
             data-status={item.status}
           >
             <div class="card-top">
-              <strong>{item.display_name}</strong>
+              <button class="card-title" onclick={(e) => { e.stopPropagation(); select(item.catalog_id); }}>{item.display_name}</button>
               <span class="pill s-{item.status}">{STATUS_LABEL[item.status]}</span>
             </div>
             <p class="desc">{item.description}</p>
+            <p class="meta" data-testid="card-source">Source: {item.source_repo ?? 'command line'}</p>
             <p class="meta">{provenanceLine(item)}</p>
             {#if item.needs_mcp.length || item.needs_tools.length}
               <p class="meta needs">
                 Needs: {[...item.needs_mcp.map((m) => `MCP ${m}`), ...item.needs_tools].join(', ')}
               </p>
             {/if}
-          </button>
+            {#if item.status === 'imported'}
+              <div class="card-actions">
+                <button class="primary small" disabled={cardBusy !== null} onclick={(e) => { e.stopPropagation(); void verifyFromCard(item); }}>
+                  {cardBusy === item.catalog_id ? 'Verifying…' : 'Verify'}
+                </button>
+              </div>
+            {:else if item.status === 'needs_review'}
+              <div class="card-actions">
+                <button class="ghost small" onclick={(e) => { e.stopPropagation(); select(item.catalog_id); }}>Read the warnings</button>
+              </div>
+            {:else if item.status === 'verified'}
+              <div class="card-actions">
+                <button class="primary small" onclick={(e) => { e.stopPropagation(); select(item.catalog_id); }}>Review and install</button>
+              </div>
+            {/if}
+          </article>
         {/each}
       </div>
 
@@ -416,6 +644,26 @@
   .count { font-size: 0.78rem; color: var(--text-muted, #7f8b9b); margin-bottom: 0.6rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.8rem; }
   .card { text-align: left; background: var(--bg-secondary, #10161f); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.85rem; cursor: pointer; color: inherit; display: flex; flex-direction: column; gap: 0.35rem; }
+  .card-title { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 700; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+  .card-actions { margin-top: 0.4rem; display: flex; gap: 0.4rem; }
+  button.small { padding: 0.25rem 0.7rem; font-size: 0.74rem; }
+  .sources { background: var(--bg-secondary, #10161f); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.9rem 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
+  .sources h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); margin: 0; display: flex; gap: 0.4rem; align-items: center; }
+  .hint code { background: var(--bg, #0a0f16); padding: 0.05rem 0.35rem; border-radius: 0.3rem; font-size: 0.75rem; }
+  .source-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+  .source-row { border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.6rem 0.75rem; display: grid; gap: 0.3rem; }
+  .source-row[data-status='failed'] { border-color: var(--error); }
+  .source-main { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+  .source-main a { color: var(--text-primary, #f3f7fb); text-decoration: none; }
+  .source-main a:hover { color: var(--accent); }
+  .sync-line.ok { color: var(--success); }
+  .sync-line.failed { color: var(--error); }
+  .source-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  .add-source { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+  .add-source input { background: var(--bg-tertiary, #151c26); color: var(--text-primary, #f3f7fb); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.4rem 0.6rem; font-size: 0.8rem; min-width: 15rem; }
+  .add-source input.ref { min-width: 8rem; max-width: 10rem; }
+  .confirm { border: 1px solid var(--warning); border-radius: 0.6rem; padding: 0.7rem 0.85rem; font-size: 0.8rem; }
+  .meta.warn { color: var(--warning); }
   .card:hover, .card.selected { border-color: var(--accent); }
   .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
   .desc { font-size: 0.78rem; color: var(--text-secondary, #aab4c3); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

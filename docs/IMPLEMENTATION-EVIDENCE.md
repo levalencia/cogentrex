@@ -188,12 +188,12 @@ Deleting a source is done by the repository, which clears the link first: a comp
 | Importer | `backend/app/skills/importer/normalize.py` | Body byte-for-byte unchanged; unknown header fields kept as inert data; provenance certain, author/licence only when declared; a file that cannot be imported is skipped WITH A REASON. |
 | Catalog repository | `backend/app/skills/catalog_repository.py` | Owner-scoped; same source twice changes nothing; dangerous is final; promotion goes through the existing install path as `allowlisted`, never `verified`; a name already installed from another entry is refused. |
 | Requirements | `backend/app/skills/readiness.py`, `facts.py` | Per-project, from live facts, never cached. A skill describes what it needs and never grants a tool. |
-| API | `backend/app/routes/skills_admin.py` (`/api/skills-admin`) | Administrators only on every route; list never carries a skill body; state changes are audited without skill text. |
+| API | `backend/app/routes/skills_admin.py` (`/api/skills-admin`) | Administrators only on every route; list never carries a skill body; state changes are audited without skill text. Sources: list, register, get, sync, delete (the body is a repo and a ref, never a host). Catalog: source filter and a validated sort. |
 | Enable gate | `backend/app/routes/skills.py` (`_require_ready`) | An installed catalog skill whose needs are not met cannot be ENABLED in that project (409). Disabling is never blocked; bundled skills are unaffected. |
 | GitHub fetch | `backend/app/skills/github_fetch.py` | The only catalog code that makes outbound requests: `api.github.com` and `codeload.github.com` only, no redirects, a ref resolved to a 40-hex commit first, byte/file/ratio caps while streaming, in-memory text-only unpacking, links and escaping paths skipped, no credential sent. **Tested against a mock network; no real archive has been downloaded yet.** |
-| Sources and sync | `backend/app/skills/sources_repository.py`, `sync.py` | Register a repo and ref (idempotent, owner-scoped, max 50); sync resolves, fetches by commit, plans and adds entries as `imported`. Idempotent, one sync per source at a time, a failure records a short code and keeps the last good sync. Never scans, installs or promotes. **No API route or page yet.** |
+| Sources and sync | `backend/app/skills/sources_repository.py`, `sync.py` | Register a repo and ref (idempotent, owner-scoped, max 50); sync resolves, fetches by commit, plans and adds entries as `imported`. Idempotent, one sync per source at a time, a failure records a short code and keeps the last good sync. Never scans, installs or promotes. |
 | CLI | `backend/app/cli/import_skills.py` | The only way skills enter the catalog. Dry-run by default; `--apply` needs `--owner-email`; the source must be a clean git checkout. |
-| Page | `frontend/src/routes/skills/+page.svelte` | Admin-only `/skills`: catalog, filters, detail, per-project requirements, scan, accept, install. |
+| Page | `frontend/src/routes/skills/+page.svelte` | Admin-only `/skills` ("Skill intake"): sources panel (add, sync, show skills, remove with confirmation), catalog with source and sort filters, a source line and an inline Verify on each card, detail, per-project requirements, scan, accept, install. |
 
 What is enforced by the DATABASE, not by application code:
 
@@ -213,8 +213,7 @@ What is enforced by the DATABASE, not by application code:
   edited file, which the CLI correctly refuses): 2,642 files considered, 2,586 importable, 56 skipped
   (34 `no_frontmatter`, 22 `invalid_yaml`), 235 names shared by several files, so only one of each can be
   installed.
-- **Tests:** scanner 84, importer 79, migration 57, repository 58, readiness 61, API 73, CLI 39,
-  registry-drift 2 (backend); client 35, page 29 (vitest); 12 browser specs in real Chromium.
+- **Tests (backend, skills management):** scanner 84, importer 79, migrations 57 + 45, catalog repository 82, readiness 61, catalog API 76, sources API 65, sources repository 33, sync 22, GitHub fetch 102, planner 21, CLI 40, create-form scan 20, registry-drift 2. **Frontend:** client 85, page 59, create form 10 (vitest); 23 browser specs for the intake page in real Chromium; all 109 browser specs pass. **Full backend suite: 3,709 passed, 12 skipped, exit 0.**
 - **Mutation checks** (a copy of the code is changed on purpose and the tests must fail): scanner 12/12,
   importer 22/22, repository 22/22, readiness 24/24. API and CLI: see the commit message and the run log.
 - **Bugs found by testing, not by reading:** a promoted skill with an existing name would have silently
@@ -226,7 +225,7 @@ What is enforced by the DATABASE, not by application code:
 
 - **Trial mode** (running a skill in a chat without installing it) and the **test bench** (with/without
   comparison, trigger test, scorecard) are **not built**. `skill_bench_runs` exists but nothing writes to it.
-- **Not verified:** migration 32 on PostgreSQL (SQLite only so far); a real download from GitHub (all fetch tests use a mock transport); the migration 31 on PostgreSQL WAS verified in a throwaway container and is live; scanner recall against real attacks (the
+- **Not verified:** migration 32 on PostgreSQL (SQLite only so far, no throwaway-Postgres preflight yet); a real download and unpack of a real repository (every fetch test uses a mock transport; the only real network call made was one anonymous commit lookup, to confirm the API's response format); the sources and sync code is not deployed to the local stack; migration 31 WAS verified in a throwaway Postgres container and is live; scanner recall against real attacks (the
   corpus has no malicious skill, so the dangerous path is proven with synthetic attacks only); the quality of
   any imported skill with a live model; nothing has run against the deployed environment.
 - **No skill has been imported into any real database.** The CLI has only done a dry run.

@@ -2,6 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
+  listSources: vi.fn(),
+  addSource: vi.fn(),
+  syncSource: vi.fn(),
+  deleteSource: vi.fn(),
   listCatalog: vi.fn(),
   listTags: vi.fn(),
   getEntry: vi.fn(),
@@ -44,6 +48,28 @@ const item = (over: Record<string, unknown> = {}) => ({
   needs_mcp: [],
   needs_tools: [],
   tags: [],
+  source_id: null,
+  source_repo: null,
+  ...over,
+});
+
+const src = (over: Record<string, unknown> = {}) => ({
+  id: 's1',
+  host: 'github.com',
+  repo: 'levalencia/agent-god-mode',
+  ref: 'main',
+  url: 'https://github.com/levalencia/agent-god-mode',
+  created_by: 'root',
+  created_at: '2026-12-03T10:00:00Z',
+  last_status: 'never',
+  last_commit: null,
+  last_synced_at: null,
+  last_error_code: null,
+  total_files: 0,
+  importable: 0,
+  skipped: 0,
+  entries: 0,
+  installed: 0,
   ...over,
 });
 
@@ -95,6 +121,7 @@ beforeEach(() => {
   Object.values(api).forEach((m) => m.mockReset());
   api.listCatalog.mockResolvedValue({ items: [item()], total: 1, limit: 24, offset: 0 });
   api.listTags.mockResolvedValue([{ tag: 'pdf', count: 1 }]);
+  api.listSources.mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
   api.getEntry.mockResolvedValue(detail());
   api.getRequirements.mockResolvedValue(readyReq);
   vi.mocked(isAdmin).mockReturnValue(true);
@@ -388,5 +415,365 @@ describe('scan, accept and install', () => {
 
     expect(api.promoteEntry).toHaveBeenCalledTimes(1);
     release({ status: 'installed' });
+  });
+});
+
+
+describe('sources panel', () => {
+  const withSources = (...s: ReturnType<typeof src>[]) => api.listSources.mockResolvedValue({ items: s, total: s.length, limit: 100, offset: 0 });
+
+  it('explains what a source is when there are none, and offers to add one', async () => {
+    render(Page);
+
+    const panel = await screen.findByTestId('sources-panel');
+
+    expect(panel.textContent).toContain('No sources yet');
+    expect(panel.textContent).toContain('owner/name');
+    expect(screen.getByTestId('source-repo-input')).toBeTruthy();
+  });
+
+  it('lists each source with its repo, branch and an honest sync line', async () => {
+    withSources(src({ last_status: 'ok', last_commit: 'fa638b97a18f'.padEnd(40, '0'), importable: 2586, skipped: 56, total_files: 2642, last_synced_at: new Date().toISOString(), entries: 2586 }));
+    render(Page);
+
+    const row = await screen.findByTestId('source-row');
+
+    expect(row.textContent).toContain('levalencia/agent-god-mode');
+    expect(row.textContent).toContain('main');
+    expect(row.textContent).toContain('fa638b9');
+    expect(row.textContent).toContain('2,586 importable');
+  });
+
+  it('says "Never synced" for a new source and offers Sync', async () => {
+    withSources(src());
+    render(Page);
+
+    const row = await screen.findByTestId('source-row');
+
+    expect(row.textContent).toContain('Never synced');
+    expect(within(row).getByRole('button', { name: /sync/i })).toBeTruthy();
+  });
+
+  it('every source button\'s accessible name STARTS with its visible text (label in name)', async () => {
+    withSources(src({ last_status: 'ok', last_commit: 'a'.repeat(40), last_synced_at: new Date().toISOString() }));
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+
+    for (const button of within(row).getAllByRole('button') as HTMLButtonElement[]) {
+      const visible = (button.textContent ?? '').trim();
+      const name = button.getAttribute('aria-label') ?? visible;
+      expect(name.startsWith(visible), `"${name}" should start with "${visible}"`).toBe(true);
+    }
+    expect(within(row).getByRole('button', { name: /^Sync again/ })).toBeTruthy();
+  });
+
+  it('links each source to GitHub so you can see where it came from', async () => {
+    withSources(src());
+    render(Page);
+
+    const link = (await screen.findByTestId('source-row')).querySelector('a') as HTMLAnchorElement;
+
+    expect(link.href).toBe('https://github.com/levalencia/agent-god-mode');
+    expect(link.rel).toContain('noopener');
+  });
+
+  it('keeps Add disabled for a name the server would refuse, and says why', async () => {
+    render(Page);
+    await screen.findByTestId('sources-panel');
+
+    await fireEvent.input(screen.getByTestId('source-repo-input'), { target: { value: 'evil.com/x/y' } });
+
+    expect((screen.getByTestId('source-add') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('source-repo-help').textContent).toContain('owner/name');
+  });
+
+  it('adds a source, refreshes the list and says it was added', async () => {
+    api.addSource.mockResolvedValue({ source: src(), created: true });
+    render(Page);
+    await screen.findByTestId('sources-panel');
+    api.listSources.mockResolvedValue({ items: [src()], total: 1, limit: 100, offset: 0 });
+
+    await fireEvent.input(screen.getByTestId('source-repo-input'), { target: { value: 'levalencia/agent-god-mode' } });
+    await fireEvent.click(screen.getByTestId('source-add'));
+
+    await waitFor(() => expect(api.addSource).toHaveBeenCalledWith('levalencia/agent-god-mode', 'main'));
+    expect((await screen.findByTestId('source-notice')).textContent).toContain('added');
+    expect(await screen.findByTestId('source-row')).toBeTruthy();
+  });
+
+  it('says "already registered" instead of "added" when the server says so', async () => {
+    api.addSource.mockResolvedValue({ source: src(), created: false });
+    render(Page);
+    await screen.findByTestId('sources-panel');
+
+    await fireEvent.input(screen.getByTestId('source-repo-input'), { target: { value: 'o/r' } });
+    await fireEvent.click(screen.getByTestId('source-add'));
+
+    expect((await screen.findByTestId('source-notice')).textContent).toContain('already');
+  });
+
+  it('syncs a source and reports exactly what happened, in numbers', async () => {
+    withSources(src());
+    api.syncSource.mockResolvedValue({ ok: true, source_id: 's1', commit: 'a'.repeat(40), total: 3, created: 2, already_present: 0, skipped: 1, failed: 0, skip_reasons: { no_frontmatter: 1 }, duplicate_names: 0, error_code: null });
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+
+    await fireEvent.click(within(row).getByRole('button', { name: /sync/i }));
+
+    await waitFor(() => expect(api.syncSource).toHaveBeenCalledWith('s1'));
+    const notice = await screen.findByTestId('source-notice');
+    expect(notice.textContent).toContain('2 new');
+    expect(notice.textContent).toContain('1 skipped');
+    expect(notice.textContent).toContain('Nothing was scanned or installed');
+  });
+
+  it('reloads the catalog after a sync so the new skills appear', async () => {
+    withSources(src());
+    api.syncSource.mockResolvedValue({ ok: true, source_id: 's1', commit: 'a'.repeat(40), total: 1, created: 1, already_present: 0, skipped: 0, failed: 0, skip_reasons: {}, duplicate_names: 0, error_code: null });
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+    api.listCatalog.mockClear();
+
+    await fireEvent.click(within(row).getByRole('button', { name: /sync/i }));
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenCalled());
+  });
+
+  it('shows a failed sync as a failure with a plain reason, never as success', async () => {
+    withSources(src());
+    api.syncSource.mockResolvedValue({ ok: false, source_id: 's1', commit: null, total: 0, created: 0, already_present: 0, skipped: 0, failed: 0, skip_reasons: {}, duplicate_names: 0, error_code: 'rate_limit' });
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+
+    await fireEvent.click(within(row).getByRole('button', { name: /sync/i }));
+
+    const notice = await screen.findByTestId('source-notice');
+    expect(notice.getAttribute('data-tone')).toBe('bad');
+    expect(notice.textContent).toContain('rate limit');
+    expect(notice.textContent).not.toContain('rate_limit');
+  });
+
+  it('says "already syncing" for a 409 instead of a generic error', async () => {
+    withSources(src());
+    const { SkillsAdminError } = await import('$lib/skills-admin');
+    api.syncSource.mockRejectedValue(new SkillsAdminError('A sync of this source is already running.', 409, 'sync_running'));
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+
+    await fireEvent.click(within(row).getByRole('button', { name: /sync/i }));
+
+    expect((await screen.findByTestId('source-notice')).textContent).toContain('already running');
+  });
+
+  it('disables Sync while it runs, so a double click sends one request', async () => {
+    withSources(src());
+    let release: (v: unknown) => void = () => {};
+    api.syncSource.mockReturnValue(new Promise((r) => (release = r)));
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+    const button = within(row).getByRole('button', { name: /sync/i }) as HTMLButtonElement;
+
+    await fireEvent.click(button);
+    await fireEvent.click(button);
+
+    expect(api.syncSource).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+    release({ ok: true, source_id: 's1', commit: 'a'.repeat(40), total: 0, created: 0, already_present: 0, skipped: 0, failed: 0, skip_reasons: {}, duplicate_names: 0, error_code: null });
+  });
+
+  it('removes a source only after confirming, and says the skills are kept', async () => {
+    withSources(src({ entries: 5 }));
+    api.deleteSource.mockResolvedValue({ id: 's1', entries_detached: 5 });
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+
+    await fireEvent.click(within(row).getByRole('button', { name: /remove/i }));
+    expect(api.deleteSource).not.toHaveBeenCalled();
+    expect(screen.getByTestId('source-confirm').textContent).toContain('5 skills');
+    expect(screen.getByTestId('source-confirm').textContent).toContain('kept');
+    await fireEvent.click(screen.getByRole('button', { name: /yes, remove/i }));
+
+    await waitFor(() => expect(api.deleteSource).toHaveBeenCalledWith('s1'));
+  });
+
+  it('cancelling the confirmation removes nothing', async () => {
+    withSources(src());
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+
+    await fireEvent.click(within(row).getByRole('button', { name: /remove/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+
+    expect(api.deleteSource).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('source-confirm')).toBeNull();
+  });
+
+  it('filtering by a source narrows the catalog to it', async () => {
+    withSources(src());
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+
+    await fireEvent.click(within(row).getByRole('button', { name: /show skills/i }));
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: 's1', offset: 0 })));
+  });
+
+  it('a failed list of sources does not break the catalog below it', async () => {
+    api.listSources.mockRejectedValue(new Error('Could not load the sources (500)'));
+    render(Page);
+
+    expect(await screen.findByTestId('skill-card')).toBeTruthy();
+    expect((await screen.findByTestId('sources-error')).textContent).toContain('500');
+  });
+});
+
+describe('source filter and sort on the catalog', () => {
+  it('offers a source filter listing every registered source plus the command line', async () => {
+    api.listSources.mockResolvedValue({ items: [src(), src({ id: 's2', repo: 'mattpocock/skills' })], total: 2, limit: 100, offset: 0 });
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    const select = (await screen.findByTestId('skills-source')) as HTMLSelectElement;
+
+    expect([...select.options].map((o) => o.textContent?.trim())).toEqual(['Any source', 'levalencia/agent-god-mode', 'mattpocock/skills', 'Command line imports']);
+  });
+
+  it('choosing a source sends it to the server and starts again from page one', async () => {
+    api.listSources.mockResolvedValue({ items: [src()], total: 1, limit: 100, offset: 0 });
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    await fireEvent.change(await screen.findByTestId('skills-source'), { target: { value: 's1' } });
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: 's1', offset: 0 })));
+  });
+
+  it('choosing "Command line imports" sends the special none value', async () => {
+    api.listSources.mockResolvedValue({ items: [src()], total: 1, limit: 100, offset: 0 });
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    await fireEvent.change(await screen.findByTestId('skills-source'), { target: { value: 'none' } });
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: 'none' })));
+  });
+
+  it('offers every sort and sends the chosen one', async () => {
+    render(Page);
+    await screen.findByTestId('skill-card');
+    const select = screen.getByTestId('skills-sort') as HTMLSelectElement;
+
+    expect([...select.options].map((o) => o.textContent?.trim())).toContain('Needs attention first');
+    await fireEvent.change(select, { target: { value: '-imported' } });
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ sort: '-imported', offset: 0 })));
+  });
+
+  it('shows each skill\'s source on its card, and "command line" when it has none', async () => {
+    api.listCatalog.mockResolvedValue({
+      items: [item({ catalog_id: 'c1', display_name: 'from-github', source_id: 's1', source_repo: 'levalencia/agent-god-mode' }), item({ catalog_id: 'c2', display_name: 'from-cli' })],
+      total: 2,
+      limit: 24,
+      offset: 0,
+    });
+    render(Page);
+
+    const cards = await screen.findAllByTestId('skill-card');
+
+    expect(cards[0].textContent).toContain('levalencia/agent-god-mode');
+    expect(cards[1].textContent).toContain('command line');
+  });
+});
+
+describe('inline actions on a card', () => {
+  it('an unscanned skill offers Verify right on the card, without opening it', async () => {
+    api.scanEntry.mockResolvedValue({ ...scan('pass'), status: 'verified' });
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+
+    await fireEvent.click(within(card).getByRole('button', { name: /verify/i }));
+
+    await waitFor(() => expect(api.scanEntry).toHaveBeenCalledWith('c1'));
+  });
+
+  it('clicking Verify on a card does not also select it', async () => {
+    api.scanEntry.mockResolvedValue({ ...scan('pass'), status: 'verified' });
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+
+    await fireEvent.click(within(card).getByRole('button', { name: /verify/i }));
+    await waitFor(() => expect(api.scanEntry).toHaveBeenCalled());
+
+    expect(api.getEntry).not.toHaveBeenCalled();
+  });
+
+  it('shows the scan verdict on the card after verifying, with the right tone', async () => {
+    api.scanEntry.mockResolvedValue({ ...scan('dangerous'), status: 'blocked' });
+    api.listCatalog.mockResolvedValueOnce({ items: [item()], total: 1, limit: 24, offset: 0 }).mockResolvedValue({ items: [item({ status: 'blocked' })], total: 1, limit: 24, offset: 0 });
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+
+    await fireEvent.click(within(card).getByRole('button', { name: /verify/i }));
+
+    const after = await screen.findByTestId('skill-card');
+    await waitFor(() => expect(after.getAttribute('data-status')).toBe('blocked'));
+    expect(within(after).queryByRole('button', { name: /verify/i })).toBeNull();
+    expect(within(after).queryByRole('button', { name: /install/i })).toBeNull();
+  });
+
+  it('a verified skill offers "Review and install", which opens the detail where the reason is typed', async () => {
+    api.listCatalog.mockResolvedValue({ items: [item({ status: 'verified' })], total: 1, limit: 24, offset: 0 });
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+
+    await fireEvent.click(within(card).getByRole('button', { name: /review and install/i }));
+
+    await screen.findByTestId('detail-status');
+    expect(api.promoteEntry).not.toHaveBeenCalled(); // installing never happens from a card: a reason is required
+    expect(screen.getByTestId('reason')).toBeTruthy();
+  });
+
+  it('a skill that needs review offers no install shortcut on the card', async () => {
+    api.listCatalog.mockResolvedValue({ items: [item({ status: 'needs_review' })], total: 1, limit: 24, offset: 0 });
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+
+    expect(within(card).queryByRole('button', { name: /install/i })).toBeNull();
+    expect(within(card).getByRole('button', { name: /read the warnings/i })).toBeTruthy();
+  });
+
+  it('an installed skill shows no action, only its state', async () => {
+    api.listCatalog.mockResolvedValue({ items: [item({ status: 'installed' })], total: 1, limit: 24, offset: 0 });
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+
+    // The only button is the skill's name (the keyboard path to open it); there is no ACTION to take.
+    const names = within(card).getAllByRole('button').map((b) => b.textContent?.trim());
+    expect(names).toEqual(['pdf-tools']);
+  });
+
+  it('a card action disables itself while it runs', async () => {
+    let release: (v: unknown) => void = () => {};
+    api.scanEntry.mockReturnValue(new Promise((r) => (release = r)));
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+    const button = within(card).getByRole('button', { name: /verify/i }) as HTMLButtonElement;
+
+    await fireEvent.click(button);
+    await fireEvent.click(button);
+
+    expect(api.scanEntry).toHaveBeenCalledTimes(1);
+    release({ ...scan('pass'), status: 'verified' });
+  });
+
+  it('a failed inline verify shows the error on the page, not silently', async () => {
+    api.scanEntry.mockRejectedValue(new Error('Could not scan the skill (500)'));
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+
+    await fireEvent.click(within(card).getByRole('button', { name: /verify/i }));
+
+    expect((await screen.findByTestId('card-error')).textContent).toContain('500');
   });
 });
