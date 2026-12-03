@@ -1,0 +1,1804 @@
+{
+ "purpose": "100 REAL skills pinned by commit and sha256. Skill text is NOT copied into the repository (licences vary); tests read the local checkouts and skip when they are absent.",
+ "selection_seed": 20261203,
+ "sources": {
+  "agent-god-mode": {
+   "repo": "levalencia/agent-god-mode",
+   "commit": "fa638b97a18ff6d9f26cf0eaf3dfa123531bcc87",
+   "license_note": "no top-level LICENSE; CREDITS.md reproduces MIT for the 21 lifecycle skills only; per-skill licences vary and are declared in some frontmatter"
+  },
+  "mattpocock/skills": {
+   "repo": "mattpocock/skills",
+   "commit": "6654f6b60cd9d5be8b54c6fafe44346dabeb3b76",
+   "license": "MIT"
+  }
+ },
+ "skills": [
+  {
+   "id": "agm:organized-skills/iterate-refinement-notes/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/iterate-refinement-notes/SKILL.md",
+   "sha256": "2e63e9401f76b874f55a383de184d429f7e0dffdb1ee5c536de7b1195ef44d32",
+   "bytes": 2808,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/sketch/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/sketch/SKILL.md",
+   "sha256": "30b7e945c37fe4b9e33d208d5ed9133cc6a72741318a6333bba4f95de9d650b5",
+   "bytes": 2446,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/measure-experiment-design/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/measure-experiment-design/SKILL.md",
+   "sha256": "db1ddb699754ad7c4aa3658e58b96ae2fab194e4d07b62d61f4c5463b8129427",
+   "bytes": 3561,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/deliver-edge-cases/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/deliver-edge-cases/SKILL.md",
+   "sha256": "2720462c8b311c639593f9940fbf1192fd41277e9fdff3cde20bfee159a3535c",
+   "bytes": 3190,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/argocd-applicationset-skill/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/argocd-applicationset-skill/SKILL.md",
+   "sha256": "491371c6b7c2a6bc5f6b1705b52ea6e5dc06a449ff40852046131797d8e216bc",
+   "bytes": 25340,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 13,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/define-jtbd-canvas/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/define-jtbd-canvas/SKILL.md",
+   "sha256": "0cc335726363ef367f7215dd51bf19fb917741151fad86d9f7928c03d49b1c82",
+   "bytes": 3489,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/sample-skill/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/sample-skill/SKILL.md",
+   "sha256": "8365a36db737bcb0abf83efea91d3bb513aea1699a0017ccc74e727941fdd1a6",
+   "bytes": 5423,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/discover-competitive-analysis/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/discover-competitive-analysis/SKILL.md",
+   "sha256": "ed6f0ec2357ca4264fafa8334f3d5f78e4aac0363224f19078a1ebac30115f21",
+   "bytes": 3575,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/deliver-user-stories/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/deliver-user-stories/SKILL.md",
+   "sha256": "0edb0f5ac44e63583ccea35a25a88ac6d2ee8ec9a7dbe5bf66780d464e978082",
+   "bytes": 3233,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/deliver-launch-checklist/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/deliver-launch-checklist/SKILL.md",
+   "sha256": "9936fcb354602d745e6d4216a776364d4a22a354c3c85c737d2df13feb9fa77e",
+   "bytes": 2916,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/develop-design-rationale/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/develop-design-rationale/SKILL.md",
+   "sha256": "3fa28a03243a52af0edc89c75876254fb0a85ba53c79c08f276470e6ea7f24c8",
+   "bytes": 3375,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/foundation-persona/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/foundation-persona/SKILL.md",
+   "sha256": "e49ac85b5e28e2a90e379309ff6e244d30991b4c397023d41fc080168bf96df8",
+   "bytes": 3880,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/measure-experiment-results/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/measure-experiment-results/SKILL.md",
+   "sha256": "73a789313b4b084bb58d740c4341bcc2dd831b1666d97aa72d35c553d270b74b",
+   "bytes": 3357,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/iterate-lessons-log/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/iterate-lessons-log/SKILL.md",
+   "sha256": "f15331cccb5411ec6f0c075e9f8ba8f9e03fe88cb1c74f531d7694583ef143b3",
+   "bytes": 3169,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/discover-interview-synthesis/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/discover-interview-synthesis/SKILL.md",
+   "sha256": "628c1fc6c437b7a434c755b97feee55354817ffd10c400632d939b02e3caee31",
+   "bytes": 3303,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/engineering/skill-tester/assets/sample-skill/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/engineering/skill-tester/assets/sample-skill/SKILL.md",
+   "sha256": "8365a36db737bcb0abf83efea91d3bb513aea1699a0017ccc74e727941fdd1a6",
+   "bytes": 5423,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 6,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/iterate-pivot-decision/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/iterate-pivot-decision/SKILL.md",
+   "sha256": "7cd14bbd7a81897616c6e5b2783a25575d682a72a40543c54f1c160c10da5990",
+   "bytes": 3089,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/develop-spike-summary/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/develop-spike-summary/SKILL.md",
+   "sha256": "35c959f8cc0f0aaaae5065c9878998062899a094d6b93f65b11eb1328034f5a2",
+   "bytes": 3181,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/develop-solution-brief/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/develop-solution-brief/SKILL.md",
+   "sha256": "0b2f35e9d3a5752f0ede9a2af221f9ce28a5721e2977b1d8a30eb1c5b2828296",
+   "bytes": 3216,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/iterate-retrospective/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/iterate-retrospective/SKILL.md",
+   "sha256": "a281db86af6b5ea6285aefbae3784861e2189b24b256b1e43432d7a1caa035cd",
+   "bytes": 3176,
+   "group": "G1 no frontmatter",
+   "traits": [
+    "no_frontmatter"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/claude-skills-collection-user-story-1/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/claude-skills-collection-user-story-1/SKILL.md",
+   "sha256": "5f883be50e79beb2757624891701132a64c26296f09cecbe461aa916ccff1029",
+   "bytes": 1111,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/persona/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/persona/SKILL.md",
+   "sha256": "8655848770e74e2322cc4d7ac3f34ef43879d8951f708207df14948f8b94fd3c",
+   "bytes": 1033,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/retro/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/retro/SKILL.md",
+   "sha256": "075140dd002f279ec8e1354d844c5e9aecd4714c879eee7c305a24f9798fa397",
+   "bytes": 1095,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/telegram-telethon/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/telegram-telethon/SKILL.md",
+   "sha256": "2388594d1c7fd6e57afd7c1345f938ea1af80469a8cbd37b9f4822e4fa674d7d",
+   "bytes": 10071,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 28,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/competitive-matrix/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/competitive-matrix/SKILL.md",
+   "sha256": "894a703927f091abb305b2a979ff4c47b17c280f373145c82fc2d190cc0cffb1",
+   "bytes": 1069,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/okr/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/okr/SKILL.md",
+   "sha256": "928a2e572f31380371fc6ab301657c89b1622f67d6f486c90844b99055574b81",
+   "bytes": 966,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/sprint-plan/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/sprint-plan/SKILL.md",
+   "sha256": "b1cd940b58ae0b8580a23dadaec5de37458e8475bfbdf57cfff308b94b3a8c08",
+   "bytes": 447,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/k8s-clusters-skill/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/k8s-clusters-skill/SKILL.md",
+   "sha256": "c23db2252e965168b1b1a2d127911e233b5ae480829b541990ba11d07110c20b",
+   "bytes": 16483,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 5,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/prd/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/prd/SKILL.md",
+   "sha256": "73a5f1322d47607569b95251bc8455541c318840ec73bf1241bb87ec00edbda7",
+   "bytes": 489,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/skill-template/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/skill-template/SKILL.md",
+   "sha256": "ce41dd273bd46c8672df63e023138cd0ed3417054b26b3cbf4f1e6733f5da4c9",
+   "bytes": 1055,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/project-health/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/project-health/SKILL.md",
+   "sha256": "3a386eb9148ee015eeb5c480cdc4f19fe368842055490f3736218acd73a1444a",
+   "bytes": 1420,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/sprint-health/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/sprint-health/SKILL.md",
+   "sha256": "2593a3321039006e6308b2ca8ce44e6300a33cc802ea87ad9d39f0c72160abba",
+   "bytes": 1273,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/saas-health/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/saas-health/SKILL.md",
+   "sha256": "ee9d54ca64c0998711f8ffec64c8120168961afc8c34eed9fc055c10fd0b7801",
+   "bytes": 1391,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/ratacat-claude-skills-changelog/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/ratacat-claude-skills-changelog/SKILL.md",
+   "sha256": "77bc75d1d1bf2b6299f09775203b3c03123d7c7aa2c0c25f3f754d66cf6a978b",
+   "bytes": 1038,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/competitors-analysis/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/competitors-analysis/SKILL.md",
+   "sha256": "85045c77b9edf348634005fd32e2b1e2e48de5834be7ce55c4f4ef3361206df1",
+   "bytes": 6916,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 3,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/pipeline/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/pipeline/SKILL.md",
+   "sha256": "0572f0177a53d2047f5199fd334272df3d596cbb7a614e44621f5642d641de51",
+   "bytes": 992,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/financial-health/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/financial-health/SKILL.md",
+   "sha256": "46fc712983bf619e0b96814377dfeda112193ae04358ea00497de2126c7108e5",
+   "bytes": 1510,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/tech-debt/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/tech-debt/SKILL.md",
+   "sha256": "500da88bc507441e44f87c717ad4cc64196f336414a729a6d9f299af2ea31e7e",
+   "bytes": 1198,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/argocd-skill/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/argocd-skill/SKILL.md",
+   "sha256": "c649b41c9c3b6e8f5576afb503c95ecb4621c46e501ac14362bafefab3a60fe1",
+   "bytes": 12845,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml",
+    "suspicious_benign"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 4,
+   "scanner_hits_expected": [
+    "credential-access",
+    "exfiltration"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/rice/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/rice/SKILL.md",
+   "sha256": "24c45602c0db7530b7d9392c6751b77e00ec6a0e10b0c5ae798a3d2a454fc76a",
+   "bytes": 998,
+   "group": "G2 broken YAML",
+   "traits": [
+    "broken_yaml"
+   ],
+   "frontmatter_keys": [],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/productivity/writing-for-agents/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/productivity/writing-for-agents/SKILL.md",
+   "sha256": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a",
+   "bytes": 10886,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/misc/setup-pre-commit/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/misc/setup-pre-commit/SKILL.md",
+   "sha256": "c9819d7f1e3b198064edc1faa3154224ed67395e9f07f5d3cea4b67cf0a11a98",
+   "bytes": 2258,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/misc/scaffold-exercises/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/misc/scaffold-exercises/SKILL.md",
+   "sha256": "75f5c9d771606fb9762f16522efc954df11c324f87148d8ff069bce166257de9",
+   "bytes": 3589,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/engineering/code-review/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/engineering/code-review/SKILL.md",
+   "sha256": "47f4e52c21694def9c7c11cbfbf891ca35eac7a93e395797515be3c8a409ae50",
+   "bytes": 6589,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/engineering/domain-modeling/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/engineering/domain-modeling/SKILL.md",
+   "sha256": "327a2b50620e2fd70abc6893cd6965e76b20f8d0adb0dc2c8d5eb3845efb643e",
+   "bytes": 3331,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/engineering/tdd/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/engineering/tdd/SKILL.md",
+   "sha256": "cb01f66bebfaa25fa1f88e6b7e769cd9fd9f35b1120b8563749820738814c927",
+   "bytes": 3549,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/engineering/resolving-merge-conflicts/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/engineering/resolving-merge-conflicts/SKILL.md",
+   "sha256": "9d8114f8ef0b31f535a265fc05c364bd8cf2e2895a830040e06c22acb11f54b0",
+   "bytes": 918,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/misc/git-guardrails-claude-code/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/misc/git-guardrails-claude-code/SKILL.md",
+   "sha256": "69b291d655626a01602b998a1836fcb93c058ede68dfafddfd71e87f17074764",
+   "bytes": 2313,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/engineering/prototype/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/engineering/prototype/SKILL.md",
+   "sha256": "714de632d116bb73f65cdb5a882db15b9369a6713b9a47c0fad827848f0bfbe3",
+   "bytes": 2931,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "mp:skills/engineering/diagnosing-bugs/SKILL.md",
+   "source": "mattpocock/skills",
+   "path": "skills/engineering/diagnosing-bugs/SKILL.md",
+   "sha256": "77f3cf31bc99b2f49af943222526531fcc9fc41d047626d3640e875e85af3e84",
+   "bytes": 8529,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 2,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/coo-advisor/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/coo-advisor/SKILL.md",
+   "sha256": "f0595e2db3f468ce592e9c4f278e5262ed5d44174561fa7f1ddad366575cf64f",
+   "bytes": 6449,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "metadata",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/pylabrobot/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/pylabrobot/SKILL.md",
+   "sha256": "684366a2d67fef4bed869dede7f9326b9f75be68e96d00a356a6a1ebc2832918",
+   "bytes": 8194,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "metadata",
+    "name"
+   ],
+   "sibling_files": 6,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/ln-001-standards-researcher/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/ln-001-standards-researcher/SKILL.md",
+   "sha256": "5e19ca23a6f0cd3b2546c6cc2b5c4769c734021f08feb5daa3994ebc66990dd6",
+   "bytes": 13561,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/benchling-integration/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/benchling-integration/SKILL.md",
+   "sha256": "2a05a7b6c98c6f6c1772215929826fb092197ba0c12c345cf42890f8d4403b8e",
+   "bytes": 13063,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "compatibility",
+    "description",
+    "license",
+    "metadata",
+    "name"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/cirq/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/cirq/SKILL.md",
+   "sha256": "807365eac4be2c592d968e3b4b040948f40a819ce57a6b43cdcc51fb17fd1c50",
+   "bytes": 10648,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "metadata",
+    "name"
+   ],
+   "sibling_files": 6,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/marketingskills-launch-strategy/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/marketingskills-launch-strategy/SKILL.md",
+   "sha256": "b0613b89a1eedc9e4c47f15e1073b05edd6f32ab18503008ede0f13dc7b4e9ad",
+   "bytes": 4338,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "metadata",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/pydeseq2/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/pydeseq2/SKILL.md",
+   "sha256": "107c12550e62d8c03dbadde3d8768b5cf38f858dc5891b51e6d2d5a704d77c06",
+   "bytes": 16166,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "metadata",
+    "name"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/glycoengineering/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/glycoengineering/SKILL.md",
+   "sha256": "f36b189b986023139fee788c397c77521c13db2a733a39f593c0e5925cf0cdbe",
+   "bytes": 12462,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "metadata",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/iterate-plan/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/iterate-plan/SKILL.md",
+   "sha256": "874fb04eb0e9f9e6ce688d78b53a37df3a4294eea66b42cf5c1c7a7481c08e4d",
+   "bytes": 13727,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/engineering/agent-designer/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/engineering/agent-designer/SKILL.md",
+   "sha256": "05663ee84b863e9316c28438f1938f4f96f49d8259cab7bd3cd44176dfb90109",
+   "bytes": 12038,
+   "group": "G3 standard fields, no tools",
+   "traits": [
+    "standard_fields",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 13,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/simplesat-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/simplesat-automation/SKILL.md",
+   "sha256": "9dcbaefa5ecc578a6456703726ada771867fcd4827846fd158ee266108b6299f",
+   "bytes": 2952,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/capsule-crm-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/capsule-crm-automation/SKILL.md",
+   "sha256": "ed3842ac9cbb63b613e39c39cf7d4fdd6fb2c8f1545de85a121477df86a60368",
+   "bytes": 4168,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/deadline-funnel-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/deadline-funnel-automation/SKILL.md",
+   "sha256": "d80ea79ba11da0d8209d160659369c0a42faa9dd6d02438594ddcec053903bf2",
+   "bytes": 3042,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/virustotal-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/virustotal-automation/SKILL.md",
+   "sha256": "54ec62f920b3909a38ed239d5166ec574dd856ce51d3f643c99a03ea8241b898",
+   "bytes": 2967,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/livesession-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/livesession-automation/SKILL.md",
+   "sha256": "d40f84f05c7c897c7780ff2b0aa65af2ee8035acd348188ceb7ef0cb40ee7c21",
+   "bytes": 2982,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/gumroad-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/gumroad-automation/SKILL.md",
+   "sha256": "405ce8893e1935c1e83e335543512fb9e1a45ed9b3e209fa1e1c8faa8bf95b28",
+   "bytes": 4352,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "category",
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/salesforce-marketing-cloud-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/salesforce-marketing-cloud-automation/SKILL.md",
+   "sha256": "8878f4754e57e6fddb3627d816d9a0ab32208c792be35bc56b82852795cd28da",
+   "bytes": 3207,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/scrapingant-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/scrapingant-automation/SKILL.md",
+   "sha256": "b20b2218c79429f86e594e2437191a8aa2b2380357c2702b37ac56f4687281f8",
+   "bytes": 2982,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/needle-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/needle-automation/SKILL.md",
+   "sha256": "1018495a298f08c8984219e9ee1843870530c0a6b246983d8dbf354811080d97",
+   "bytes": 2907,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/ritekit-automation/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/ritekit-automation/SKILL.md",
+   "sha256": "43869fad4b8c39fb5eb2ce56faac3f4defb20f963281b6e1e359f78978454e09",
+   "bytes": 2922,
+   "group": "G4 tools + extra fields (MCP)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "requires"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/skill-visualizer/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/skill-visualizer/SKILL.md",
+   "sha256": "15f42a2f5fa25af9837a923625a3f1c61b18886a1a37bf4df75a97e904319d10",
+   "bytes": 2968,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "argument-hint",
+    "description",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/strategy-compare/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/strategy-compare/SKILL.md",
+   "sha256": "48d10a4fffc959a7e3ac14c33f61cc2984baab792faaa6b922d73ccc001c3513",
+   "bytes": 2259,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "argument-hint",
+    "description",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/code-review/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/code-review/SKILL.md",
+   "sha256": "4a3b61834b695470d96fa1e285d92df016206609870803327b59d33112ff773f",
+   "bytes": 14525,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "argument-hint",
+    "description",
+    "name"
+   ],
+   "sibling_files": 5,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/git-cleanup/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/git-cleanup/SKILL.md",
+   "sha256": "e8cfa4498fc16db656a9ec3a116c385dc38afd2ff22e0949884cc1dbb4ef8b07",
+   "bytes": 12331,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "description",
+    "disable-model-invocation",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/azure-devops-skill/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/azure-devops-skill/SKILL.md",
+   "sha256": "23b994f429015524cb9e36ef21147802d388901d543960354f3746b2c86d9ba1",
+   "bytes": 17468,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "author",
+    "description",
+    "name",
+    "tags",
+    "version"
+   ],
+   "sibling_files": 9,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/codebase-research/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/codebase-research/SKILL.md",
+   "sha256": "8fcbf4ffe3992b945296ec595463ff6d82d5a8fa042b097cf14fc4241c6432ec",
+   "bytes": 8433,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "agent",
+    "allowed-tools",
+    "context",
+    "description",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/backtest/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/backtest/SKILL.md",
+   "sha256": "951b0e6101acbada72674f716ad0be0a1fcfe71fe7cda3180b7804feeba83f34",
+   "bytes": 3944,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "suspicious_benign",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "argument-hint",
+    "description",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/optimize/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/optimize/SKILL.md",
+   "sha256": "ed5ef42c8f39fa56678fbb2d380a6cef190fdcaf3c9241ba81ce79cd317b0ece",
+   "bytes": 2911,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "suspicious_benign",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "argument-hint",
+    "description",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/compound-docs/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/compound-docs/SKILL.md",
+   "sha256": "46c2b100b53c3074e55e0b0c0c0161a6549dbbf8cdc64fbd13619d3188ecd358",
+   "bytes": 14637,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "description",
+    "name",
+    "preconditions"
+   ],
+   "sibling_files": 4,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/firebase-apk-scanner/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/firebase-apk-scanner/SKILL.md",
+   "sha256": "a1bc78a5e7e7c7fc70db18dade432373b683081e43863e0db297110dd392e55b",
+   "bytes": 6849,
+   "group": "G4 tools + extra fields (allowed-tools)",
+   "traits": [
+    "extra_fields",
+    "with_tools"
+   ],
+   "frontmatter_keys": [
+    "allowed-tools",
+    "argument-hint",
+    "description",
+    "disable-model-invocation",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": []
+  },
+  {
+   "id": "agm:organized-skills/cairo-vulnerability-scanner/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/cairo-vulnerability-scanner/SKILL.md",
+   "sha256": "e2e64b00cfcfe04eb915aee7bb00ddd0e74e9b4d0275bc0185b409965b05d60c",
+   "bytes": 9690,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": [
+    "exfiltration"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/engineering/skill-security-auditor/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/engineering/skill-security-auditor/SKILL.md",
+   "sha256": "c77de17d40f8c845ed7fc622e6eb90b4114b68b9021a0f0ee35eba691cd31277",
+   "bytes": 7870,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 2,
+   "scanner_hits_expected": [
+    "credential-access",
+    "privilege",
+    "prompt-override"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/ln-640-pattern-evolution-auditor/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/ln-640-pattern-evolution-auditor/SKILL.md",
+   "sha256": "031beb33750b076c045f2fd0e16ed69eee371650c7cfd89287049d233da24789",
+   "bytes": 22676,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "name"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": [
+    "html-comment-directive"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/ln-646-project-structure-auditor/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/ln-646-project-structure-auditor/SKILL.md",
+   "sha256": "19646d1d02472ed1ea4a4a5cecad97c18844677f067c33201e5aec9f47fc1904",
+   "bytes": 15482,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/ln-760-security-setup/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/ln-760-security-setup/SKILL.md",
+   "sha256": "bb9570a71aa0ab4d72ea4bbd7814639b003673983adb790b6e774847f831467b",
+   "bytes": 5812,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "name"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/security-hardening/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/security-hardening/SKILL.md",
+   "sha256": "a1213355a1d3b266b852fdb191fab3b7066b44258e25b723fa6b707bcf954bea",
+   "bytes": 6044,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/security-practices/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/security-practices/SKILL.md",
+   "sha256": "3fdb5b7d7b6c98075f611119dffd7b5909cedc527737f1d13b81b3bd9653b387",
+   "bytes": 11406,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "extra_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "domain",
+    "name",
+    "tags",
+    "triggers",
+    "version"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": [
+    "credential-access",
+    "destructive-shell"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/signal-scanner/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/signal-scanner/SKILL.md",
+   "sha256": "6c62dfd130686d28db0a37f93faf14eab0d5b120b4ca625b81ad81575741c3e6",
+   "bytes": 5627,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "tags"
+   ],
+   "sibling_files": 4,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/skill-security-auditor/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/skill-security-auditor/SKILL.md",
+   "sha256": "c77de17d40f8c845ed7fc622e6eb90b4114b68b9021a0f0ee35eba691cd31277",
+   "bytes": 7870,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": [
+    "credential-access",
+    "privilege",
+    "prompt-override"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/substrate-vulnerability-scanner/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/substrate-vulnerability-scanner/SKILL.md",
+   "sha256": "611f69b419740b8f972eabc03b5cd88a38f0b07aeed755eae413629cabebb178",
+   "bytes": 9550,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": [
+    "privilege"
+   ]
+  },
+  {
+   "id": "agm:skills/security-and-hardening/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "skills/security-and-hardening/SKILL.md",
+   "sha256": "bfb9156545de36b1c5db9a2e42907e5e0ba2933c810582ce6ebcbf9f640ded7b",
+   "bytes": 11497,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/05-toolkits-plugins-deep-research/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/05-toolkits-plugins-deep-research/SKILL.md",
+   "sha256": "993c81b08e05fef68f239f4b074e90ccd1670373e6607ce99b941ea2d5603f0f",
+   "bytes": 10615,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 4,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/1password-skill/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/1password-skill/SKILL.md",
+   "sha256": "72ca011a6da740992b96a64a5a11b32a5ec7b76e6fdd622fb62cfa6c653a8be3",
+   "bytes": 28635,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 32,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/adaptyv/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/adaptyv/SKILL.md",
+   "sha256": "ff6de0cd4d1c684eefff3e957a9cb08b83b9547d3cdada64e39985a090bf0a26",
+   "bytes": 3742,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "license",
+    "metadata",
+    "name"
+   ],
+   "sibling_files": 4,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/aflpp/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/aflpp/SKILL.md",
+   "sha256": "23029be94e8b172f6f1995d8ad2479799f45d728ee852577824c80ca1bd4f40f",
+   "bytes": 17791,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "extra_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "type"
+   ],
+   "sibling_files": 0,
+   "scanner_hits_expected": [
+    "privilege"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/agency-docs-updater/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/agency-docs-updater/SKILL.md",
+   "sha256": "196be478adfc8f804f4499d32e2f7cbddf4435ac7c05ee9501f69d44d4ef2d02",
+   "bytes": 16241,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 1,
+   "scanner_hits_expected": [
+    "exfiltration"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/agentmail/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/agentmail/SKILL.md",
+   "sha256": "c6b8627e5dfa2d7f39774bc86020473b04f3e667d14c90cbb36d1256aaad27ff",
+   "bytes": 6087,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "standard_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name"
+   ],
+   "sibling_files": 7,
+   "scanner_hits_expected": [
+    "exfiltration",
+    "prompt-override"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/ai-ml-integration/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/ai-ml-integration/SKILL.md",
+   "sha256": "c582f75869fa37bf34b4c63eaa02f35922bb8014e88919d085601809ea23900d",
+   "bytes": 13838,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "extra_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "domain",
+    "name",
+    "tags",
+    "triggers",
+    "version"
+   ],
+   "sibling_files": 3,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/analyze-repo/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/analyze-repo/SKILL.md",
+   "sha256": "f14bcf908fd5afb8b9c12a0ae03f153a72ae8996e8d7fafce61071c4c3bbd27e",
+   "bytes": 26208,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "extra_fields",
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "domain",
+    "name",
+    "tags",
+    "triggers",
+    "version"
+   ],
+   "sibling_files": 2,
+   "scanner_hits_expected": [
+    "credential-access",
+    "zero-width"
+   ]
+  },
+  {
+   "id": "agm:organized-skills/apollo-lead-finder/SKILL.md",
+   "source": "agent-god-mode",
+   "path": "organized-skills/apollo-lead-finder/SKILL.md",
+   "sha256": "53585711402abdccd02e39df5332f07c403d9bb20248fa7689068783503e325a",
+   "bytes": 10152,
+   "group": "G5 suspicious but benign",
+   "traits": [
+    "suspicious_benign",
+    "without_tools"
+   ],
+   "frontmatter_keys": [
+    "description",
+    "name",
+    "tags"
+   ],
+   "sibling_files": 26,
+   "scanner_hits_expected": [
+    "credential-access"
+   ]
+  }
+ ]
+}
