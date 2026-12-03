@@ -1036,7 +1036,7 @@ class SkillSourceRow(Base):
         CheckConstraint("host = 'github.com'", name="ck_skill_sources_host"),
         CheckConstraint(
             "length(repo) BETWEEN 3 AND 201 AND repo LIKE '_%/_%' AND repo NOT LIKE '%/%/%'"
-            " AND repo NOT LIKE '% %' AND repo NOT LIKE '%..%' AND instr(repo, char(10)) = 0",
+            " AND repo NOT LIKE '% %' AND repo NOT LIKE '%..%' AND repo NOT LIKE '%\n%'",
             name="ck_skill_sources_repo",
         ),
         CheckConstraint("length(ref) BETWEEN 1 AND 200", name="ck_skill_sources_ref"),
