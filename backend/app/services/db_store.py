@@ -1495,6 +1495,20 @@ class DatabaseStore:
             row = await session.get(UserRow, user_id)
             return self._user_dict(row) if row is not None else None
 
+    async def get_user_by_email(self, email: str) -> dict | None:
+        """Read-only lookup by normalized email; None unless EXACTLY one user matches."""
+        normalized_email = email.strip().casefold()
+        async with self._session_factory() as session:
+            matches = (
+                await session.scalars(
+                    select(UserRow).where(func.lower(UserRow.email) == normalized_email)
+                )
+            ).all()
+            if len(matches) != 1:
+                return None
+            row = matches[0]
+            return {"user_id": row.id, "email": row.email, "is_admin": bool(row.is_admin)}
+
     async def promote_sole_admin(self, email: str) -> dict:
         """Promote exactly one normalized email while preserving a one-admin invariant."""
         normalized_email = email.strip().casefold()
