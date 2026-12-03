@@ -26,8 +26,8 @@
     { href: '/eval', label: 'Eval', icon: Shield },
     { href: '/memory', label: 'Memory', icon: Brain },
     { href: '/learn', label: 'Learn', icon: Network },
-    { href: '/settings', label: 'Skills & Integrations', icon: Settings },
-    { href: '/skills', label: 'Skill catalog', icon: Library, adminOnly: true },
+    { href: '/settings', label: 'Project settings', icon: Settings },
+    { href: '/skills', label: 'Skill intake', icon: Library, adminOnly: true },
   ];
   let visibleNavItems = $derived(navItems.filter((item) => !item.adminOnly || user?.is_admin));
 
@@ -60,7 +60,7 @@
     <nav class="fixed inset-x-0 bottom-0 z-50 grid border-t border-[var(--border)] bg-[rgba(16,21,29,.98)] pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" style="grid-template-columns: repeat({visibleNavItems.length}, minmax(0, 1fr))" aria-label="Mobile navigation">
       {#each visibleNavItems as item}
         <a href={item.href} aria-label={item.label} aria-current={isActive(item.href, $page.url.pathname) ? 'page' : undefined} class="flex min-h-16 flex-col items-center justify-center gap-1 px-1 text-[9px] no-underline {isActive(item.href, $page.url.pathname) ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}">
-          <item.icon size={19}/><span class="max-w-full truncate">{item.label === 'Skills & Integrations' ? 'Settings' : item.label}</span>
+          <item.icon size={19}/><span class="max-w-full truncate">{item.label === 'Project settings' ? 'Settings' : item.label === 'Skill intake' ? 'Intake' : item.label}</span>
         </a>
       {/each}
     </nav>

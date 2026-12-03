@@ -18,7 +18,20 @@ export type SkillCatalogItem = {
   source_path?: string;
 };
 export type SkillInstallRequest = { repository: string; revision: string; path?: string };
+/** One thing the safety scan found. `excerpt` is already clipped and redacted by the server. */
+export type ScanFinding = {
+  kind: string;
+  severity: string;
+  file: string;
+  line: number;
+  excerpt: string;
+  documentation: boolean;
+};
+
 export class SkillsApiError extends Error {
+  /** Set only when the safety scan refused a skill: `dangerous` (final) or `warn` (needs a reason). */
+  verdict?: 'dangerous' | 'warn';
+  findings: ScanFinding[] = [];
   constructor(public status: number, public code: string, detail?: string) {
     super(
       status === 401 ? 'Sign in required'
@@ -34,12 +47,19 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let code = `http_${response.status}`;
     let detail: string | undefined;
+    let verdict: SkillsApiError['verdict'];
+    let findings: ScanFinding[] = [];
     try {
       const value = await response.json();
       code = value?.detail?.code ?? value?.code ?? code;
       if (typeof value?.detail?.message === 'string') detail = value.detail.message;
+      if (value?.detail?.verdict === 'dangerous' || value?.detail?.verdict === 'warn') verdict = value.detail.verdict;
+      if (Array.isArray(value?.detail?.findings)) findings = value.detail.findings as ScanFinding[];
     } catch { /* non-JSON */ }
-    throw new SkillsApiError(response.status, code, detail);
+    const error = new SkillsApiError(response.status, code, detail);
+    error.verdict = verdict;
+    error.findings = findings;
+    throw error;
   }
   return response.json() as Promise<T>;
 }
@@ -106,11 +126,15 @@ export type SkillCreateInput = {
   triggers?: string[];
   negative_triggers?: string[];
   references?: SkillReferenceInput[];
+  /** Unlocks a scan WARNING only. A dangerous verdict can never be unlocked. */
+  accept_warnings_reason?: string;
 };
 
 /** Empty lists are left out: the server treats an absent list and an empty one the same. */
 export const createSkill = (input: SkillCreateInput) => {
   const body: Record<string, unknown> = { name: input.name, description: input.description, content: input.content };
+  const reason = input.accept_warnings_reason?.trim();
+  if (reason) body.accept_warnings_reason = reason;
   for (const key of ['tags', 'triggers', 'negative_triggers', 'references'] as const) {
     const value = input[key];
     if (Array.isArray(value) && value.length > 0) body[key] = value;

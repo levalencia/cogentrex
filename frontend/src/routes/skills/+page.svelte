@@ -184,11 +184,13 @@
   });
 </script>
 
+<svelte:head><title>Skill intake · Cogentrex</title></svelte:head>
+
 <div class="page" data-testid="skills-page">
   <header class="head">
     <div class="title">
       <Library size={22} strokeWidth={2} />
-      <h1>Skill catalog</h1>
+      <h1>Skill intake</h1>
     </div>
     <button class="ghost" onclick={() => { void loadList(); void loadTags(); }} aria-label="Refresh the catalog">
       <RefreshCw size={14} /> Refresh
@@ -197,7 +199,8 @@
 
   <p class="lede">
     Skills imported from pinned repositories. Importing does not trust anything: scan a skill, read what
-    it needs, then install it with a reason. Installing does not enable it in any project.
+    it needs, then install it with a reason. Installing does not enable it in any project: that happens
+    per project in <a href="/settings">Project settings</a>.
   </p>
 
   <section class="filters" aria-label="Filters">

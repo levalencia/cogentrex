@@ -13,8 +13,8 @@
     { href: '/eval', label: 'Eval', icon: ShieldCheck },
     { href: '/memory', label: 'Memory', icon: Brain },
     { href: '/learn', label: 'Visual learning', icon: Network },
-    { href: '/settings', label: 'Skills & Integrations', icon: Settings },
-    { href: '/skills', label: 'Skill catalog', icon: Library, adminOnly: true },
+    { href: '/settings', label: 'Project settings', icon: Settings },
+    { href: '/skills', label: 'Skill intake', icon: Library, adminOnly: true },
   ];
   let visibleDestinations = $derived(destinations.filter((item) => !item.adminOnly || user?.is_admin));
   onMount(async () => { user = await refreshCurrentUser(); });

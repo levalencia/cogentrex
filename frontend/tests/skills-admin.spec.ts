@@ -141,29 +141,29 @@ test('an ordinary user is sent away from the page', async ({ page }) => {
   await expect(page).not.toHaveURL(/\/skills$/);
 });
 
-test('the sidebar shows the catalog entry to administrators only', async ({ page }) => {
+test('the sidebar shows the intake entry to administrators only', async ({ page }) => {
   await backend(page, { admin: true });
   await page.goto('/');
-  await expect(page.getByRole('link', { name: 'Skill catalog' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Skill intake' })).toBeVisible();
 
   const other = await page.context().newPage();
   await backend(other, { admin: false });
   await other.goto('/');
-  await expect(other.getByRole('link', { name: 'Skill catalog' })).toHaveCount(0);
+  await expect(other.getByRole('link', { name: 'Skill intake' })).toHaveCount(0);
 });
 
-test('the catalog link is in the navigation ON the skills page itself (desktop and mobile)', async ({ page }) => {
+test('the intake link is in the navigation ON the skills page itself (desktop and mobile)', async ({ page }) => {
   await backend(page, { admin: true });
   await page.goto('/skills');
 
   // Desktop: the sidebar is the visible navigation.
   const sidebar = page.getByRole('complementary', { name: 'Primary navigation' });
-  await expect(sidebar.getByRole('link', { name: 'Skill catalog' })).toBeVisible();
+  await expect(sidebar.getByRole('link', { name: 'Skill intake' })).toBeVisible();
 
   // Mobile: the bottom bar is visible instead, and its columns match its links (no empty slot, no overflow).
   await page.setViewportSize({ width: 390, height: 800 });
   const bar = page.getByRole('navigation', { name: 'Mobile navigation' });
-  await expect(bar.getByRole('link', { name: 'Skill catalog' })).toBeVisible();
+  await expect(bar.getByRole('link', { name: 'Skill intake' })).toBeVisible();
   const columns = await bar.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
   expect(columns).toBe(await bar.getByRole('link').count());
 });

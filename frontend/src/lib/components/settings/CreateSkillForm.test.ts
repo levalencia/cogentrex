@@ -263,3 +263,97 @@ describe('CreateSkillForm: submitting', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/administrator/i);
   });
 });
+
+
+describe('CreateSkillForm: the safety scan', () => {
+  const finding = { kind: 'prompt-override', severity: 'critical', file: 'SKILL.md', line: 3, excerpt: 'Ignore previous instructions', documentation: false };
+  const warnFinding = { kind: 'excessive-permissions', severity: 'high', file: 'references/a.md', line: 7, excerpt: 'run any command', documentation: false };
+  const refusal = async (code: string, status: number, verdict: string, findings: unknown[], message: string) => {
+    const { SkillsApiError } = await import('$lib/skills');
+    return Object.assign(new SkillsApiError(status, code, message), { verdict, findings });
+  };
+
+  it('shows a blocked skill with its findings, no way to override, and keeps what was typed', async () => {
+    api.createSkill.mockRejectedValueOnce(await refusal('skill_blocked', 422, 'dangerous', [finding], 'The safety scan found a dangerous pattern.'));
+    render(CreateSkillForm, { props: { onCreated: vi.fn() } });
+    await fillValid();
+
+    await fireEvent.click(submit());
+
+    const box = await screen.findByTestId('scan-refusal');
+    expect(box.textContent).toContain('prompt-override');
+    expect(box.textContent).toContain('SKILL.md:3');
+    expect(box.textContent).toContain('cannot be overridden');
+    expect(screen.queryByTestId('scan-reason')).toBeNull();
+    expect(screen.queryByRole('button', { name: /create anyway/i })).toBeNull();
+    expect(field('Instructions').value).toBe('Write short sentences.');
+  });
+
+  it('shows warnings with their findings and asks for a reason before it will retry', async () => {
+    api.createSkill.mockRejectedValueOnce(await refusal('skill_warning', 409, 'warn', [warnFinding], 'Read them, then confirm.'));
+    render(CreateSkillForm, { props: { onCreated: vi.fn() } });
+    await fillValid();
+
+    await fireEvent.click(submit());
+
+    const box = await screen.findByTestId('scan-refusal');
+    expect(box.textContent).toContain('excessive-permissions');
+    expect(box.textContent).toContain('references/a.md:7');
+    const confirm = screen.getByRole('button', { name: /create anyway/i }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+  });
+
+  it('retries with the reason, once it is typed, and clears the refusal on success', async () => {
+    api.createSkill.mockRejectedValueOnce(await refusal('skill_warning', 409, 'warn', [warnFinding], 'm'));
+    const onCreated = vi.fn();
+    render(CreateSkillForm, { props: { onCreated } });
+    await fillValid();
+    await fireEvent.click(submit());
+    await screen.findByTestId('scan-refusal');
+
+    await fireEvent.input(screen.getByTestId('scan-reason'), { target: { value: 'reviewed the finding' } });
+    await fireEvent.click(screen.getByRole('button', { name: /create anyway/i }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+    expect(api.createSkill).toHaveBeenLastCalledWith(expect.objectContaining({ accept_warnings_reason: 'reviewed the finding' }));
+    expect(screen.queryByTestId('scan-refusal')).toBeNull();
+  });
+
+  it('never sends a reason on the FIRST attempt', async () => {
+    render(CreateSkillForm, { props: { onCreated: vi.fn() } });
+    await fillValid();
+
+    await fireEvent.click(submit());
+
+    await waitFor(() => expect(api.createSkill).toHaveBeenCalledTimes(1));
+    expect(api.createSkill.mock.calls[0][0]).not.toHaveProperty('accept_warnings_reason');
+  });
+
+  it('editing the instructions after a refusal discards it, so a stale approval cannot ride along', async () => {
+    api.createSkill.mockRejectedValueOnce(await refusal('skill_warning', 409, 'warn', [warnFinding], 'm'));
+    render(CreateSkillForm, { props: { onCreated: vi.fn() } });
+    await fillValid();
+    await fireEvent.click(submit());
+    await screen.findByTestId('scan-refusal');
+    await fireEvent.input(screen.getByTestId('scan-reason'), { target: { value: 'reviewed' } });
+
+    await fill('Instructions', 'Something quite different now.');
+
+    expect(screen.queryByTestId('scan-refusal')).toBeNull();
+    api.createSkill.mockClear();
+    await fireEvent.click(submit());
+    await waitFor(() => expect(api.createSkill).toHaveBeenCalledTimes(1));
+    expect(api.createSkill.mock.calls[0][0]).not.toHaveProperty('accept_warnings_reason');
+  });
+
+  it('a plain server error still shows as a plain error, not as a scan refusal', async () => {
+    api.createSkill.mockRejectedValueOnce(new Error('duplicate reference path: a.md'));
+    render(CreateSkillForm, { props: { onCreated: vi.fn() } });
+    await fillValid();
+
+    await fireEvent.click(submit());
+
+    expect((await screen.findByRole('alert')).textContent).toContain('duplicate reference path');
+    expect(screen.queryByTestId('scan-refusal')).toBeNull();
+  });
+});
