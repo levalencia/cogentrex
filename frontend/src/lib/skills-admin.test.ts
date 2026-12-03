@@ -4,8 +4,18 @@ import { authenticatedFetch } from '$lib/auth';
 import {
   STATUS_LABEL,
   NEED_STATE_LABEL,
+  SORT_OPTIONS,
+  SOURCE_ERROR_LABEL,
   acceptWarning,
+  addSource,
   buildCatalogQuery,
+  deleteSource,
+  describeSync,
+  isValidRepo,
+  listSources,
+  relativeTime,
+  syncSource,
+  type Source,
   canPromote,
   getEntry,
   getRequirements,
@@ -37,6 +47,28 @@ const item = (over: Partial<CatalogItem> = {}): CatalogItem => ({
   needs_mcp: [],
   needs_tools: [],
   tags: [],
+  source_id: null,
+  source_repo: null,
+  ...over,
+});
+
+const source = (over: Partial<Source> = {}): Source => ({
+  id: 's1',
+  host: 'github.com',
+  repo: 'levalencia/agent-god-mode',
+  ref: 'main',
+  url: 'https://github.com/levalencia/agent-god-mode',
+  created_by: 'root',
+  created_at: '2026-12-03T10:00:00Z',
+  last_status: 'never',
+  last_commit: null,
+  last_synced_at: null,
+  last_error_code: null,
+  total_files: 0,
+  importable: 0,
+  skipped: 0,
+  entries: 0,
+  installed: 0,
   ...over,
 });
 
@@ -274,5 +306,188 @@ describe('provenanceLine', () => {
   it('shows only what is declared', () => {
     expect(provenanceLine(item({ declared_license: 'MIT' }))).toBe('Author unknown · MIT');
     expect(provenanceLine(item({ declared_author: 'Ada' }))).toBe('Ada · licence not declared');
+  });
+});
+
+
+describe('buildCatalogQuery: source and sort', () => {
+  it('adds the source and the sort only when chosen', () => {
+    expect(buildCatalogQuery({ sourceId: 's1', sort: '-name' })).toBe('limit=25&offset=0&source_id=s1&sort=-name');
+  });
+
+  it('leaves the default sort out of the query', () => {
+    expect(buildCatalogQuery({ sort: 'name' })).toBe('limit=25&offset=0');
+  });
+
+  it('keeps the special "none" source for entries that came from the command line', () => {
+    expect(buildCatalogQuery({ sourceId: 'none' })).toContain('source_id=none');
+  });
+
+  it('refuses a sort the server would refuse, instead of sending it', () => {
+    expect(buildCatalogQuery({ sort: 'name;drop' as never })).toBe('limit=25&offset=0');
+  });
+
+  it('offers exactly the sorts the server accepts, each with a label', () => {
+    expect(SORT_OPTIONS.map((o) => o.value)).toEqual(['name', '-name', 'source', '-source', 'status', 'imported', '-imported']);
+    expect(SORT_OPTIONS.every((o) => o.label.length > 0)).toBe(true);
+  });
+});
+
+describe('isValidRepo (mirrors the server; the server still decides)', () => {
+  it.each(['o/r', 'levalencia/agent-god-mode', 'mattpocock/skills', 'o/c_d.e', 'A1/B2', 'a-b/c'])('accepts %s', (v) =>
+    expect(isValidRepo(v)).toBe(true),
+  );
+
+  it.each(['', 'noslash', 'a/b/c', 'evil.com/x/y', 'https://github.com/o/r', 'o/r?x=1', 'o/..', 'a.b/c', 'o/r.git', 'o /r', '-o/r', 'o/-r', 'x'.repeat(101) + '/r'])(
+    'rejects %j',
+    (v) => expect(isValidRepo(v)).toBe(false),
+  );
+
+  it('trims surrounding whitespace', () => {
+    expect(isValidRepo('  o/r  ')).toBe(true);
+  });
+});
+
+describe('sources API', () => {
+  it('lists sources', async () => {
+    fetchMock.mockResolvedValue(json({ items: [source()], total: 1, limit: 100, offset: 0 }));
+
+    const page = await listSources();
+
+    expect(page.items[0].repo).toBe('levalencia/agent-god-mode');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/skills-admin/sources');
+  });
+
+  it('survives a malformed body', async () => {
+    fetchMock.mockResolvedValue(json({ nope: true }));
+
+    expect(await listSources()).toEqual({ items: [], total: 0, limit: 100, offset: 0 });
+  });
+
+  it('registers a source with only a repo and a ref', async () => {
+    fetchMock.mockResolvedValue(json(source(), 201));
+
+    const result = await addSource('  levalencia/agent-god-mode ', '  dev ');
+
+    expect(result.created).toBe(true);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(String(init.body))).toEqual({ repo: 'levalencia/agent-god-mode', ref: 'dev' });
+  });
+
+  it('says "already registered" on a 200 instead of "created"', async () => {
+    fetchMock.mockResolvedValue(json(source(), 200));
+
+    expect((await addSource('o/r')).created).toBe(false);
+  });
+
+  it('defaults the ref to main', async () => {
+    fetchMock.mockResolvedValue(json(source(), 201));
+
+    await addSource('o/r');
+
+    expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toEqual({ repo: 'o/r', ref: 'main' });
+  });
+
+  it('refuses an invalid repository BEFORE calling the server', async () => {
+    await expect(addSource('evil.com/x/y')).rejects.toThrow(/owner\/name/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('syncs one source and returns what happened', async () => {
+    fetchMock.mockResolvedValue(json({ ok: true, commit: 'a'.repeat(40), total: 3, created: 2, already_present: 0, skipped: 1, failed: 0, skip_reasons: { no_frontmatter: 1 }, duplicate_names: 0, error_code: null, source_id: 's1' }));
+
+    const result = await syncSource('s1');
+
+    expect(result.created).toBe(2);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/skills-admin/sources/s1/sync');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({});
+  });
+
+  it('turns a 409 into "already running" so the page can say it', async () => {
+    fetchMock.mockResolvedValue(json({ detail: { code: 'sync_running', message: 'A sync of this source is already running.' } }, 409));
+
+    await expect(syncSource('s1')).rejects.toMatchObject({ status: 409, code: 'sync_running' });
+  });
+
+  it('encodes the source id', async () => {
+    fetchMock.mockResolvedValue(json({ ok: true }));
+
+    await syncSource('a/b ?');
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/skills-admin/sources/a%2Fb%20%3F/sync');
+  });
+
+  it('deletes a source and reports how many skills were kept', async () => {
+    fetchMock.mockResolvedValue(json({ id: 's1', entries_detached: 2 }));
+
+    expect((await deleteSource('s1')).entries_detached).toBe(2);
+    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('DELETE');
+  });
+
+  it('turns a 404 into "not found"', async () => {
+    fetchMock.mockResolvedValue(json({}, 404));
+
+    await expect(deleteSource('x')).rejects.toThrow(/not found/i);
+  });
+});
+
+describe('describeSync', () => {
+  it('says "never synced" for a new source', () => {
+    expect(describeSync(source())).toBe('Never synced');
+  });
+
+  it('shows the short commit and the counts after a good sync', () => {
+    const text = describeSync(source({ last_status: 'ok', last_commit: 'fa638b97a18f'.padEnd(40, '0'), importable: 2586, skipped: 56, total_files: 2642, last_synced_at: new Date().toISOString() }));
+
+    expect(text).toContain('fa638b9');
+    expect(text).toContain('2,586 importable');
+    expect(text).toContain('56 skipped');
+  });
+
+  it('explains a failure with a plain reason, never a raw code', () => {
+    const text = describeSync(source({ last_status: 'failed', last_error_code: 'rate_limit' }));
+
+    expect(text).toContain('rate limit');
+    expect(text).not.toContain('rate_limit');
+  });
+
+  it('keeps the last good commit visible next to a later failure', () => {
+    const text = describeSync(source({ last_status: 'failed', last_error_code: 'network', last_commit: 'abcdef1'.padEnd(40, '0'), importable: 5 }));
+
+    expect(text).toContain('abcdef1');
+  });
+
+  it('has a plain label for every code the server can send', () => {
+    for (const code of ['network', 'http', 'rate_limit', 'redirect', 'too_large', 'files', 'unpacked', 'ratio', 'archive', 'commit', 'repository', 'ref', 'partial', 'internal']) {
+      expect(SOURCE_ERROR_LABEL[code]).toBeTruthy();
+    }
+  });
+
+  it('falls back to a generic message for a code it has never seen', () => {
+    expect(describeSync(source({ last_status: 'failed', last_error_code: 'brand_new' }))).toContain('failed');
+  });
+});
+
+describe('relativeTime', () => {
+  const now = new Date('2026-12-03T12:00:00Z');
+
+  it.each([
+    ['2026-12-03T11:59:30Z', 'just now'],
+    ['2026-12-03T11:55:00Z', '5 minutes ago'],
+    ['2026-12-03T11:00:00Z', '1 hour ago'],
+    ['2026-12-03T06:00:00Z', '6 hours ago'],
+    ['2026-12-02T12:00:00Z', 'yesterday'],
+    ['2026-11-26T12:00:00Z', '7 days ago'],
+  ])('%s is %s', (iso, expected) => expect(relativeTime(iso, now)).toBe(expected));
+
+  it('does not invent a time for nothing', () => {
+    expect(relativeTime(null, now)).toBe('never');
+    expect(relativeTime('not a date', now)).toBe('unknown');
+  });
+
+  it('never says a time in the future', () => {
+    expect(relativeTime('2026-12-04T12:00:00Z', now)).toBe('just now');
   });
 });

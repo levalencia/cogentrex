@@ -348,3 +348,53 @@ async def test_a_delete_logs_how_many_entries_were_detached(world) -> None:
 
     e = next(e for e in logs if e["event"] == "skill_source_deleted")
     assert e["entries_detached"] == 1 and e["owner"] == ALICE
+
+
+async def test_get_and_list_report_the_same_entry_counts(world) -> None:
+    """Regression: get() once returned 0 entries while list() returned the real number."""
+    sources, catalog, _ = world
+    s = await sources.add(ALICE, repo="o/r", ref="main", created_by="x")
+    for n in ("a", "b"):
+        await catalog.add(ALICE, skill(n), source_id=s.id)
+
+    got = await sources.get(ALICE, s.id)
+    listed = (await sources.list(ALICE)).items[0]
+
+    assert (got.entries, got.installed) == (listed.entries, listed.installed) == (2, 0)
+
+
+async def test_entry_counts_never_include_another_owners_entries(world) -> None:
+    sources, catalog, _ = world
+    mine = await sources.add(ALICE, repo="o/r", ref="main", created_by="x")
+    theirs = await sources.add(BOB, repo="o/r", ref="main", created_by="y")
+    await catalog.add(ALICE, skill("a"), source_id=mine.id)
+    for n in ("a", "b", "c"):
+        await catalog.add(BOB, skill(n), source_id=theirs.id)
+
+    assert (await sources.get(ALICE, mine.id)).entries == 1
+    assert (await sources.get(BOB, theirs.id)).entries == 3
+
+
+async def test_counts_ignore_entries_that_somehow_share_a_source_id_across_owners(world) -> None:
+    """Defence in depth. The composite foreign key stops this in a real database; this proves that even if a row
+    with the same source_id but another owner existed, the owner-scoped count would not include it."""
+    from sqlalchemy import text
+
+    sources, catalog, store = world
+    mine = await sources.add(ALICE, repo="o/r", ref="main", created_by="x")
+    await catalog.add(ALICE, skill("a"), source_id=mine.id)
+    theirs = await catalog.add(BOB, skill("a"))
+
+    async with store.session_factory() as session, session.begin():
+        await session.execute(
+            text("PRAGMA foreign_keys=OFF")
+        )  # simulate a corrupted or hand-edited database
+        await session.execute(
+            text(
+                "UPDATE skill_catalog SET source_id = :sid WHERE owner_id = 'bob' AND catalog_id = :cid"
+            ),
+            {"sid": mine.id, "cid": theirs.catalog_id},
+        )
+
+    assert (await sources.get(ALICE, mine.id)).entries == 1
+    assert (await sources.list(ALICE)).items[0].entries == 1

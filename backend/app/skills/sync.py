@@ -53,6 +53,14 @@ class SyncService:
         self._fetcher = fetcher
         self._running: set[tuple[str, str]] = set()
 
+    @property
+    def fetcher(self) -> Fetcher:
+        return self._fetcher
+
+    def fetcher_override(self, fetcher: Fetcher) -> None:
+        """Swap the fetcher. Used by tests so no real network is ever touched."""
+        self._fetcher = fetcher
+
     async def sync(self, owner_id: str, source_id: str) -> SyncResult:
         source = await self._sources.get(
             owner_id, source_id

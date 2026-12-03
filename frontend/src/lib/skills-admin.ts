@@ -25,6 +25,8 @@ export type CatalogItem = {
   needs_mcp: string[];
   needs_tools: string[];
   tags: string[];
+  source_id: string | null;
+  source_repo: string | null;
 };
 
 export type CatalogPage = { items: CatalogItem[]; total: number; limit: number; offset: number };
@@ -107,7 +109,24 @@ export type CatalogFilters = {
   collection?: string;
   status?: Status | '';
   q?: string;
+  /** A source id, or `none` for entries that came from the command line. */
+  sourceId?: string;
+  sort?: SortName;
 };
+
+export type SortName = 'name' | '-name' | 'source' | '-source' | 'status' | 'imported' | '-imported';
+
+/** What the page offers. The server accepts one more (`-status`), which the page does not need. */
+export const SORT_OPTIONS: { value: SortName; label: string }[] = [
+  { value: 'name', label: 'Name A to Z' },
+  { value: '-name', label: 'Name Z to A' },
+  { value: 'source', label: 'Source A to Z' },
+  { value: '-source', label: 'Source Z to A' },
+  { value: 'status', label: 'Needs attention first' },
+  { value: 'imported', label: 'Oldest import first' },
+  { value: '-imported', label: 'Newest import first' },
+];
+const SORT_VALUES = new Set<string>([...SORT_OPTIONS.map((o) => o.value), '-status']);
 
 /** An error that keeps the server's stable code, so the page can say WHY something was refused. */
 export class SkillsAdminError extends Error {
@@ -157,6 +176,8 @@ export function buildCatalogQuery(filters: CatalogFilters): string {
   add('collection', filters.collection);
   add('status', filters.status || undefined);
   add('q', filters.q);
+  add('source_id', filters.sourceId);
+  if (filters.sort && filters.sort !== 'name' && SORT_VALUES.has(filters.sort)) params.push(`sort=${encodeURIComponent(filters.sort)}`);
   return params.join('&');
 }
 
@@ -284,4 +305,136 @@ export function provenanceLine(item: Pick<CatalogItem, 'declared_author' | 'decl
   const author = item.declared_author?.trim() || 'Author unknown';
   const licence = item.declared_license?.trim() || 'licence not declared';
   return `${author} · ${licence}`;
+}
+
+
+// ---- registered GitHub sources -----------------------------------------------------------------------------
+
+export type SyncStatus = 'never' | 'ok' | 'failed';
+
+export type Source = {
+  id: string;
+  host: string;
+  repo: string;
+  ref: string;
+  url: string;
+  created_by: string;
+  created_at: string;
+  last_status: SyncStatus;
+  last_commit: string | null;
+  last_synced_at: string | null;
+  last_error_code: string | null;
+  total_files: number;
+  importable: number;
+  skipped: number;
+  entries: number;
+  installed: number;
+};
+
+export type SourcePage = { items: Source[]; total: number; limit: number; offset: number };
+
+export type SyncResult = {
+  ok: boolean;
+  source_id: string;
+  commit: string | null;
+  total: number;
+  created: number;
+  already_present: number;
+  skipped: number;
+  failed: number;
+  skip_reasons: Record<string, number>;
+  duplicate_names: number;
+  error_code: string | null;
+};
+
+/** Plain words for every short code the server can record, so the page never shows `rate_limit`. */
+export const SOURCE_ERROR_LABEL: Record<string, string> = {
+  network: 'could not reach GitHub',
+  http: 'GitHub refused the request',
+  rate_limit: 'GitHub rate limit reached, try again later',
+  redirect: 'GitHub tried to redirect the request, which is refused',
+  too_large: 'the repository is larger than the download limit',
+  files: 'the repository holds more files than the limit',
+  unpacked: 'the repository unpacks beyond the size limit',
+  ratio: 'the archive expands suspiciously far beyond its size',
+  archive: 'the archive could not be read',
+  commit: 'GitHub did not return a valid commit',
+  repository: 'the repository name is not valid',
+  ref: 'the branch or tag name is not valid',
+  partial: 'some skills could not be stored',
+  internal: 'an unexpected error',
+};
+
+/** The same shape the server enforces: `owner/name`, no host, no path, no query. The server still decides. */
+const REPO = /^(?:[A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9-]{0,98}[A-Za-z0-9])\/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+export function isValidRepo(value: string): boolean {
+  const repo = (value ?? '').trim();
+  return REPO.test(repo) && !repo.endsWith('.git') && !repo.split('/')[1]?.match(/^\.+$/);
+}
+
+export async function listSources(): Promise<SourcePage> {
+  const response = await authenticatedFetch(`${BASE}/sources`);
+  if (!response.ok) throw await failure(response, 'Could not load the sources');
+  const body = await response.json().catch(() => ({}));
+  return {
+    items: Array.isArray(body?.items) ? (body.items as Source[]) : [],
+    total: typeof body?.total === 'number' ? body.total : 0,
+    limit: typeof body?.limit === 'number' ? body.limit : 100,
+    offset: typeof body?.offset === 'number' ? body.offset : 0,
+  };
+}
+
+export async function addSource(repo: string, ref = 'main'): Promise<{ source: Source; created: boolean }> {
+  const cleanRepo = (repo ?? '').trim();
+  if (!isValidRepo(cleanRepo)) throw new SkillsAdminError('Use the form owner/name, for example levalencia/agent-god-mode.', 422);
+  const response = await authenticatedFetch(`${BASE}/sources`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo: cleanRepo, ref: (ref ?? '').trim() || 'main' }),
+  });
+  if (!response.ok) throw await failure(response, 'Could not add the source');
+  return { source: (await response.json()) as Source, created: response.status === 201 };
+}
+
+export async function syncSource(sourceId: string): Promise<SyncResult> {
+  const response = await authenticatedFetch(`${BASE}/sources/${encode(sourceId)}/sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (!response.ok) throw await failure(response, 'Could not sync the source');
+  return (await response.json()) as SyncResult;
+}
+
+export async function deleteSource(sourceId: string): Promise<{ id: string; entries_detached: number }> {
+  const response = await authenticatedFetch(`${BASE}/sources/${encode(sourceId)}`, { method: 'DELETE' });
+  if (!response.ok) throw await failure(response, 'Source');
+  return (await response.json()) as { id: string; entries_detached: number };
+}
+
+export function relativeTime(iso: string | null, now: Date = new Date()): string {
+  if (!iso) return 'never';
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return 'unknown';
+  const seconds = Math.max(0, Math.floor((now.getTime() - then) / 1000));
+  if (seconds < 60) return 'just now';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+
+/** One honest line about a source: never synced, synced at a commit with counts, or failed (and the last good commit). */
+export function describeSync(s: Source, now: Date = new Date()): string {
+  const last = s.last_commit ? ` · last good ${s.last_commit.slice(0, 7)}` : '';
+  if (s.last_status === 'never') return 'Never synced';
+  if (s.last_status === 'failed') {
+    const why = SOURCE_ERROR_LABEL[s.last_error_code ?? ''] ?? 'the sync failed';
+    return `Sync failed: ${why}${last}`;
+  }
+  return `Synced ${relativeTime(s.last_synced_at, now)} at ${(s.last_commit ?? '').slice(0, 7)} · ${fmt(s.importable)} importable, ${fmt(s.skipped)} skipped`;
 }

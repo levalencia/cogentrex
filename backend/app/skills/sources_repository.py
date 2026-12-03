@@ -162,6 +162,29 @@ class SourcesRepository:
             )
         )
 
+    @staticmethod
+    async def _counts(
+        session: AsyncSession, owner_id: str, source_ids: list[str]
+    ) -> dict[str, tuple[int, int]]:
+        """Entries and installed skills per source, for THIS owner only (shared by get and list)."""
+        if not source_ids:
+            return {}
+        found = (
+            await session.execute(
+                select(
+                    SkillCatalogRow.source_id,
+                    func.count(),
+                    func.sum(case((SkillCatalogRow.status == "installed", 1), else_=0)),
+                )
+                .where(
+                    SkillCatalogRow.owner_id == owner_id,
+                    SkillCatalogRow.source_id.in_(source_ids),
+                )
+                .group_by(SkillCatalogRow.source_id)
+            )
+        ).all()
+        return {sid: (int(n), int(i or 0)) for sid, n, i in found}
+
     async def get(self, owner_id: str, source_id: str) -> Source:
         async with self._sessions() as session:
             row = await session.scalar(
@@ -171,7 +194,8 @@ class SourcesRepository:
             )
             if row is None:
                 raise SourceError("source not found")
-            return _source(row)
+            counts = await self._counts(session, owner_id, [row.id])
+            return _source(row, *counts.get(row.id, (0, 0)))
 
     async def list(self, owner_id: str, *, limit: int = 100, offset: int = 0) -> SourcePage:
         if not 1 <= limit <= MAX_PAGE:
@@ -193,23 +217,7 @@ class SourcesRepository:
                     .offset(offset)
                 )
             )
-            counts: dict[str, tuple[int, int]] = {}
-            if rows:
-                found = (
-                    await session.execute(
-                        select(
-                            SkillCatalogRow.source_id,
-                            func.count(),
-                            func.sum(case((SkillCatalogRow.status == "installed", 1), else_=0)),
-                        )
-                        .where(
-                            SkillCatalogRow.owner_id == owner_id,
-                            SkillCatalogRow.source_id.in_([r.id for r in rows]),
-                        )
-                        .group_by(SkillCatalogRow.source_id)
-                    )
-                ).all()
-                counts = {sid: (int(n), int(i or 0)) for sid, n, i in found}
+            counts = await self._counts(session, owner_id, [r.id for r in rows])
         return SourcePage(
             tuple(_source(r, *counts.get(r.id, (0, 0))) for r in rows),
             int(total or 0),

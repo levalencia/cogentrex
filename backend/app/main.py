@@ -103,9 +103,12 @@ from app.skills.catalog import create_skill_catalog_provider
 from app.skills.catalog_repository import CatalogRepository
 from app.skills.context import EffectiveContextEnrichmentService
 from app.skills.discovery import SkillDiscoveryService
+from app.skills.github_fetch import GitHubFetcher
 from app.skills.installer import HttpSkillFetcher, SkillInstallationService, SkillSourcePolicy
 from app.skills.persistence import ProjectInstructionRepository, SkillRepository
 from app.skills.search import SkillSearchService
+from app.skills.sources_repository import SourcesRepository
+from app.skills.sync import SyncService
 from app.tools.sandbox import SandboxExecutor
 from app.tools.sandbox_client import SandboxClientConfig, SandboxRunnerClient
 from app.workers.jobs import JobWorker, PermanentJobError, echo_handler
@@ -182,6 +185,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.skill_repository = SkillRepository(repository.session_factory)
     app.state.skill_catalog = CatalogRepository(
         repository.session_factory, app.state.skill_repository
+    )
+    app.state.skill_sources = SourcesRepository(repository.session_factory)
+    app.state.skill_sync = SyncService(
+        app.state.skill_sources, app.state.skill_catalog, GitHubFetcher()
     )
     app.state.project_repository = ProjectRepository(repository.session_factory)
     app.state.instruction_repository = ProjectInstructionRepository(repository.session_factory)

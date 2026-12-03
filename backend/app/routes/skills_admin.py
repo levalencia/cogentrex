@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.security.auth import get_current_user, require_admin
@@ -28,6 +28,8 @@ from app.skills.facts import DEFAULT_NATIVE_TOOLS, build_project_facts
 from app.skills.importer.scanner import scan_bundle
 from app.skills.parser import parse_skill_markdown
 from app.skills.readiness import evaluate_requirements
+from app.skills.sources_repository import SourceError, SourcesRepository
+from app.skills.sync import SyncBusyError, SyncService
 
 logger = _logger
 router = APIRouter(
@@ -40,6 +42,9 @@ ProjectId = Annotated[
     str, Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$")
 ]
 Status = Literal["imported", "needs_review", "blocked", "verified", "installed"]
+SortName = Literal[
+    "name", "-name", "source", "-source", "status", "-status", "imported", "-imported"
+]
 
 
 class Reason(BaseModel):
@@ -95,6 +100,8 @@ def _summary(item: Any) -> dict[str, Any]:
         "needs_mcp": list(item.needs_mcp),
         "needs_tools": list(item.needs_tools),
         "tags": list(item.tags),
+        "source_id": item.source_id,
+        "source_repo": item.source_repo,
     }
 
 
@@ -121,6 +128,8 @@ async def list_catalog(
     collection: str | None = Query(default=None, min_length=1, max_length=64),
     status: Status | None = None,
     q: str | None = Query(default=None, max_length=500),
+    source_id: str | None = Query(default=None, min_length=1, max_length=64),
+    sort: SortName = "name",
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     await _limit(request, user, "read")
@@ -132,6 +141,8 @@ async def list_catalog(
         collection=collection,
         status=status,
         q=q,
+        source_id=source_id,
+        sort=sort,
     )
     logger.info(
         "skill_catalog_listed", owner=user["user_id"], total=page.total, returned=len(page.items)
@@ -280,6 +291,159 @@ async def promote_entry(
         "promoted_by": entry.promoted_by,
         "promotion_reason": entry.promotion_reason,
     }
+
+
+# ---- registered GitHub sources -------------------------------------------------------------------
+
+
+class SourceCreate(BaseModel):
+    """A repository and a ref, nothing else: the host is never a parameter."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: str = Field(min_length=1, max_length=201)
+    ref: str = Field(default="main", min_length=1, max_length=200)
+
+
+class NoBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+def _sources(request: Request) -> SourcesRepository:
+    return cast(SourcesRepository, request.app.state.skill_sources)
+
+
+def _sync(request: Request) -> SyncService:
+    return cast(SyncService, request.app.state.skill_sync)
+
+
+def _source_view(s: Any) -> dict[str, Any]:
+    return {
+        "id": s.id,
+        "host": s.host,
+        "repo": s.repo,
+        "ref": s.ref,
+        "url": f"https://{s.host}/{s.repo}",
+        "created_by": s.created_by,
+        "created_at": s.created_at.isoformat(),
+        "last_status": s.last_status,
+        "last_commit": s.last_commit,
+        "last_synced_at": s.last_synced_at.isoformat() if s.last_synced_at else None,
+        "last_error_code": s.last_error_code,
+        "total_files": s.total_files,
+        "importable": s.importable,
+        "skipped": s.skipped,
+        "entries": s.entries,
+        "installed": s.installed,
+    }
+
+
+def _source_error(exc: SourceError) -> HTTPException:
+    message = str(exc)
+    if "not found" in message:
+        return HTTPException(status_code=404, detail="Source not found")
+    if "at most" in message or "already registered" in message:
+        return HTTPException(status_code=409, detail={"code": "source_limit", "message": message})
+    return HTTPException(status_code=422, detail={"code": "invalid_source", "message": message})
+
+
+@router.get("/sources")
+async def list_sources(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    await _limit(request, user, "read")
+    page = await _sources(request).list(user["user_id"], limit=limit, offset=offset)
+    return {
+        "items": [_source_view(s) for s in page.items],
+        "total": page.total,
+        "limit": page.limit,
+        "offset": page.offset,
+    }
+
+
+@router.post("/sources")
+async def add_source(
+    body: SourceCreate,
+    request: Request,
+    response: Response,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    await _limit(request, user, "write")
+    who = str(user.get("username") or user["user_id"])
+    repo = _sources(request)
+    before = await repo.list(user["user_id"], limit=500)
+    existed = any(s.repo == body.repo and s.ref == body.ref for s in before.items)
+    try:
+        source = await repo.add(user["user_id"], repo=body.repo, ref=body.ref, created_by=who)
+    except SourceError as exc:
+        raise _source_error(exc) from None
+    response.status_code = 200 if existed else 201
+    if not existed:
+        await _audit(request, user, "skill_source_add", source.id, "success")
+    return _source_view(source)
+
+
+@router.get("/sources/{source_id}")
+async def get_source(
+    source_id: str, request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    await _limit(request, user, "read")
+    try:
+        return _source_view(await _sources(request).get(user["user_id"], source_id))
+    except SourceError as exc:
+        raise _source_error(exc) from None
+
+
+@router.post("/sources/{source_id}/sync")
+async def sync_source(
+    source_id: str,
+    body: NoBody,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Fetch the source's commit and add what it holds as 'imported'. Never scans or installs."""
+    await _limit(request, user, "write")
+    try:
+        result = await _sync(request).sync(user["user_id"], source_id)
+    except SourceError as exc:
+        raise _source_error(exc) from None
+    except SyncBusyError:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "sync_running", "message": "A sync of this source is already running."},
+        ) from None
+    await _audit(
+        request, user, "skill_source_sync", source_id, "success" if result.ok else "failed"
+    )
+    return {
+        "ok": result.ok,
+        "source_id": result.source_id,
+        "commit": result.commit,
+        "total": result.total,
+        "created": result.created,
+        "already_present": result.already_present,
+        "skipped": result.skipped,
+        "failed": result.failed,
+        "skip_reasons": result.skip_reasons,
+        "duplicate_names": result.duplicate_names,
+        "error_code": result.error_code,
+    }
+
+
+@router.delete("/sources/{source_id}")
+async def delete_source(
+    source_id: str, request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    """Remove a source. Every skill it brought is kept (its provenance is its own repo + commit)."""
+    await _limit(request, user, "write")
+    try:
+        removed = await _sources(request).delete(user["user_id"], source_id)
+    except SourceError as exc:
+        raise _source_error(exc) from None
+    await _audit(request, user, "skill_source_delete", source_id, "success")
+    return {"id": removed.id, "entries_detached": removed.entries_detached}
 
 
 @router.get("/catalog/{catalog_id}/requirements")
