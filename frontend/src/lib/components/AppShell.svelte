@@ -2,7 +2,7 @@
   import { page } from '$app/stores';
   import { onMount } from 'svelte';
   import { isAuthenticated, getUser, logout, refreshCurrentUser, type AuthUser } from '$lib/auth';
-  import { MessageSquare, LayoutDashboard, FileText, Shield, Settings, Brain, LogOut, Network } from 'lucide-svelte';
+  import { MessageSquare, LayoutDashboard, FileText, Shield, Settings, Brain, LogOut, Network, Library } from 'lucide-svelte';
 
   let { children } = $props();
   let user = $state<AuthUser | null>(null);
@@ -14,7 +14,7 @@
     }
     user = getUser();
     user = await refreshCurrentUser();
-    if (!user?.is_admin && $page.url.pathname.startsWith('/dashboard')) {
+    if (!user?.is_admin && ($page.url.pathname.startsWith('/dashboard') || $page.url.pathname.startsWith('/skills'))) {
       window.location.href = '/';
     }
   });
@@ -27,6 +27,7 @@
     { href: '/memory', label: 'Memory', icon: Brain },
     { href: '/learn', label: 'Learn', icon: Network },
     { href: '/settings', label: 'Skills & Integrations', icon: Settings },
+    { href: '/skills', label: 'Skill catalog', icon: Library, adminOnly: true },
   ];
   let visibleNavItems = $derived(navItems.filter((item) => !item.adminOnly || user?.is_admin));
 
@@ -56,7 +57,7 @@
       {#if user}<button onclick={logout} class="m-3 flex min-h-11 items-center gap-3 rounded-lg border-0 bg-transparent px-3 text-[var(--danger)] hover:bg-[rgba(255,107,114,.1)]"><LogOut size={18}/> Log out</button>{/if}
     </aside>
     <main class="min-w-0 flex-1 overflow-auto pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">{@render children()}</main>
-    <nav class="fixed inset-x-0 bottom-0 z-50 grid grid-cols-7 border-t border-[var(--border)] bg-[rgba(16,21,29,.98)] pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Mobile navigation">
+    <nav class="fixed inset-x-0 bottom-0 z-50 grid border-t border-[var(--border)] bg-[rgba(16,21,29,.98)] pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" style="grid-template-columns: repeat({visibleNavItems.length}, minmax(0, 1fr))" aria-label="Mobile navigation">
       {#each visibleNavItems as item}
         <a href={item.href} aria-label={item.label} aria-current={isActive(item.href, $page.url.pathname) ? 'page' : undefined} class="flex min-h-16 flex-col items-center justify-center gap-1 px-1 text-[9px] no-underline {isActive(item.href, $page.url.pathname) ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}">
           <item.icon size={19}/><span class="max-w-full truncate">{item.label === 'Skills & Integrations' ? 'Settings' : item.label}</span>
