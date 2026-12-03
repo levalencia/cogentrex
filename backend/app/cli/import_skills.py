@@ -21,11 +21,12 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.skills._log import logger
-from app.skills.importer.normalize import ImportedSkill, Skipped, normalise_skill
+from app.skills.importer.normalize import Skipped, normalise_skill
+from app.skills.importer.plan import ImportPlan
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
 MAX_FILES = 10_000
@@ -35,38 +36,6 @@ _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{
 
 class SourceError(ValueError):
     """The source directory cannot be trusted to describe a commit."""
-
-
-@dataclass(slots=True)
-class ImportPlan:
-    repo_name: str
-    commit: str
-    importable: list[ImportedSkill] = field(default_factory=list)
-    skipped: list[Skipped] = field(default_factory=list)
-    duplicate_names: dict[str, int] = field(default_factory=dict)
-
-    @property
-    def total(self) -> int:
-        return len(self.importable) + len(self.skipped)
-
-    def report(self, *, applied: bool = False) -> str:
-        """A human summary: counts, reasons and paths. Never skill text."""
-        mode = "APPLIED" if applied else "DRY RUN (no changes were made)"
-        reasons = Counter(s.reason.value for s in self.skipped)
-        lines = [
-            f"{mode}: {self.repo_name} @ {self.commit[:12]}",
-            f"  files considered : {self.total}",
-            f"  importable       : {len(self.importable)}",
-            f"  skipped          : {len(self.skipped)}",
-        ]
-        for reason, count in sorted(reasons.items()):
-            lines.append(f"    - {reason}: {count}")
-        if self.duplicate_names:
-            lines.append(
-                f"  names shared by several files: {len(self.duplicate_names)}"
-                " (only one of each can be installed)"
-            )
-        return "\n".join(lines)
 
 
 @dataclass(frozen=True, slots=True)
