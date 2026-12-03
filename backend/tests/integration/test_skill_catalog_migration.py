@@ -100,7 +100,10 @@ def test_the_new_revision_follows_the_previous_head(tmp_path: Path, monkeypatch)
 
     script = ScriptDirectory.from_config(config)
     assert script.get_revision(NEW).down_revision == PREVIOUS
-    assert script.get_heads() == [NEW]
+    heads = script.get_heads()
+    assert len(heads) == 1  # linear: exactly one head, whatever it is today
+    ancestry = {r.revision for r in script.walk_revisions(base="base", head=heads[0])}
+    assert NEW in ancestry  # revision 31 is still part of the chain that ends at the head
 
 
 def test_upgrade_creates_the_four_tables_and_downgrade_removes_them(

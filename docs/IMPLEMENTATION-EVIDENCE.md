@@ -169,10 +169,16 @@ quality, arbitrary repository trust, or external production readiness.
 
 ## Skills management: import, scan, requirements and install (current Alembic head)
 
-The current Alembic head is `20260930_31`. It adds four tables: `skill_catalog` (imported skills with
+The current Alembic head is `20260930_32`. Revision `20260930_31` adds four tables: `skill_catalog` (imported skills with
 provenance, status and the translated SKILL.md), `skill_catalog_tags` (tags with their origin, indexed for
 filtering), `skill_scans` (one row per scan) and `skill_bench_runs` (bench evidence; **no code writes to it
 yet**, see "Not built").
+
+Revision `20260930_32` adds `skill_sources` (a registered GitHub repository plus a ref) and a nullable,
+owner-scoped `skill_catalog.source_id`. The database refuses any host but `github.com`, a repository that is not
+`owner/name`, a sync recorded as `ok` without a commit and a time, and deleting a source that entries still point at.
+Deleting a source is done by the repository, which clears the link first: a composite `SET NULL` would also null
+`owner_id`, and the column-list form exists only on Postgres 15+.
 
 ### What exists
 
@@ -184,6 +190,8 @@ yet**, see "Not built").
 | Requirements | `backend/app/skills/readiness.py`, `facts.py` | Per-project, from live facts, never cached. A skill describes what it needs and never grants a tool. |
 | API | `backend/app/routes/skills_admin.py` (`/api/skills-admin`) | Administrators only on every route; list never carries a skill body; state changes are audited without skill text. |
 | Enable gate | `backend/app/routes/skills.py` (`_require_ready`) | An installed catalog skill whose needs are not met cannot be ENABLED in that project (409). Disabling is never blocked; bundled skills are unaffected. |
+| GitHub fetch | `backend/app/skills/github_fetch.py` | The only catalog code that makes outbound requests: `api.github.com` and `codeload.github.com` only, no redirects, a ref resolved to a 40-hex commit first, byte/file/ratio caps while streaming, in-memory text-only unpacking, links and escaping paths skipped, no credential sent. **Tested against a mock network; no real archive has been downloaded yet.** |
+| Sources and sync | `backend/app/skills/sources_repository.py`, `sync.py` | Register a repo and ref (idempotent, owner-scoped, max 50); sync resolves, fetches by commit, plans and adds entries as `imported`. Idempotent, one sync per source at a time, a failure records a short code and keeps the last good sync. Never scans, installs or promotes. **No API route or page yet.** |
 | CLI | `backend/app/cli/import_skills.py` | The only way skills enter the catalog. Dry-run by default; `--apply` needs `--owner-email`; the source must be a clean git checkout. |
 | Page | `frontend/src/routes/skills/+page.svelte` | Admin-only `/skills`: catalog, filters, detail, per-project requirements, scan, accept, install. |
 
@@ -218,7 +226,7 @@ What is enforced by the DATABASE, not by application code:
 
 - **Trial mode** (running a skill in a chat without installing it) and the **test bench** (with/without
   comparison, trigger test, scorecard) are **not built**. `skill_bench_runs` exists but nothing writes to it.
-- **Not verified:** the migration on PostgreSQL (SQLite only so far); scanner recall against real attacks (the
+- **Not verified:** migration 32 on PostgreSQL (SQLite only so far); a real download from GitHub (all fetch tests use a mock transport); the migration 31 on PostgreSQL WAS verified in a throwaway container and is live; scanner recall against real attacks (the
   corpus has no malicious skill, so the dangerous path is proven with synthetic attacks only); the quality of
   any imported skill with a live model; nothing has run against the deployed environment.
 - **No skill has been imported into any real database.** The CLI has only done a dry run.

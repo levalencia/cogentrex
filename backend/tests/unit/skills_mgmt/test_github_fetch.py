@@ -617,3 +617,16 @@ def test_a_dangerous_archive_is_logged_with_counts_of_what_was_skipped() -> None
 
     e = next(e for e in logs if e["event"] == "github_archive_extracted")
     assert e["files"] == 1 and e["skipped_links"] == 1 and e["skipped_paths"] == 1
+
+
+def test_the_fetcher_unpacks_with_its_own_limits_and_the_commit_it_was_given() -> None:
+    f = fetcher({}, max_files=2)
+    data = tarball({"a/SKILL.md": b"# a", "b/SKILL.md": b"# b", "c/SKILL.md": b"# c"})
+
+    with pytest.raises(FetchError, match="files"):
+        f.extract(data, commit=SHA)
+    assert fetcher({}).extract(data, commit=SHA) == {
+        "a/SKILL.md": b"# a",
+        "b/SKILL.md": b"# b",
+        "c/SKILL.md": b"# c",
+    }

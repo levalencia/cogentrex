@@ -993,6 +993,12 @@ class SkillCatalogRow(Base):
         Index("ix_skill_catalog_owner_status", "owner_id", "status"),
         Index("ix_skill_catalog_owner_name", "owner_id", "display_name"),
         Index("uq_skill_catalog_source", "owner_id", "repo", "path", "file_sha256", unique=True),
+        ForeignKeyConstraint(
+            ["owner_id", "source_id"],
+            ["skill_sources.owner_id", "skill_sources.id"],
+            name="fk_skill_catalog_source_owner",
+        ),
+        Index("ix_skill_catalog_owner_source", "owner_id", "source_id"),
     )
     owner_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     catalog_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -1017,6 +1023,50 @@ class SkillCatalogRow(Base):
     installed_revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
+class SkillSourceRow(Base):
+    """A registered GitHub repository: where to look, never a statement of trust (migration 32)."""
+
+    __tablename__ = "skill_sources"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "id", name="uq_skill_sources_owner_id"),
+        UniqueConstraint("owner_id", "host", "repo", "ref", name="uq_skill_sources_repo_ref"),
+        CheckConstraint("host = 'github.com'", name="ck_skill_sources_host"),
+        CheckConstraint(
+            "length(repo) BETWEEN 3 AND 201 AND repo LIKE '_%/_%' AND repo NOT LIKE '%/%/%'"
+            " AND repo NOT LIKE '% %' AND repo NOT LIKE '%..%' AND instr(repo, char(10)) = 0",
+            name="ck_skill_sources_repo",
+        ),
+        CheckConstraint("length(ref) BETWEEN 1 AND 200", name="ck_skill_sources_ref"),
+        CheckConstraint("last_status IN ('never','ok','failed')", name="ck_skill_sources_status"),
+        CheckConstraint(
+            "last_commit IS NULL OR length(last_commit) = 40", name="ck_skill_sources_commit"
+        ),
+        CheckConstraint(
+            "total_files >= 0 AND importable >= 0 AND skipped >= 0", name="ck_skill_sources_counts"
+        ),
+        CheckConstraint(
+            "last_status <> 'ok' OR (last_commit IS NOT NULL AND last_synced_at IS NOT NULL)",
+            name="ck_skill_sources_ok_has_evidence",
+        ),
+        Index("ix_skill_sources_owner", "owner_id", "repo"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    host: Mapped[str] = mapped_column(String(64), nullable=False, server_default="github.com")
+    repo: Mapped[str] = mapped_column(String(201), nullable=False)
+    ref: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_commit: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="never")
+    last_error_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    total_files: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    importable: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    skipped: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
 
 
 class SkillCatalogTagRow(Base):
@@ -1380,8 +1430,8 @@ class DatabaseStore:
                 revisions = tuple(result.scalars())
             except Exception as exc:
                 raise RuntimeError("database schema is not managed by Alembic") from exc
-        if revisions != ("20260930_31",):
-            raise RuntimeError("database schema is not at expected Alembic head 20260930_31")
+        if revisions != ("20260930_32",):
+            raise RuntimeError("database schema is not at expected Alembic head 20260930_32")
         logger.info("database_schema_verified", alembic_revision=revisions[0])
 
     @property

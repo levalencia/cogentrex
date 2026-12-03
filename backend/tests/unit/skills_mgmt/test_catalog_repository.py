@@ -672,3 +672,194 @@ async def test_a_promotion_logs_who_and_the_trust_it_got(world) -> None:
     e = next(e for e in logs if e["event"] == "skill_catalog_promoted")
     assert e["admin"] == "admin1" and e["trust_state"] == "allowlisted"
     assert "clear gain" not in repr(logs)  # the reason is stored, not logged
+
+
+# ---- the link to a registered source (migration 32) -----------------------------------------------------------------
+
+
+async def _source(store, owner: str = ALICE, repo: str = "o/r", ref: str = "main"):
+    from app.skills.sources_repository import SourcesRepository
+
+    return await SourcesRepository(store.session_factory).add(
+        owner, repo=repo, ref=ref, created_by="admin1"
+    )
+
+
+async def test_an_entry_can_be_added_with_its_source(world) -> None:
+    catalog, store = world
+    s = await _source(store)
+
+    entry = await catalog.add(ALICE, imported(), source_id=s.id)
+
+    assert entry.source_id == s.id
+    assert (await catalog.get(ALICE, entry.catalog_id)).source_id == s.id
+
+
+async def test_an_entry_added_without_a_source_has_none(world) -> None:
+    catalog, _ = world
+
+    assert (await catalog.add(ALICE, imported())).source_id is None
+
+
+async def test_re_importing_an_entry_that_has_no_source_attaches_it(world) -> None:
+    catalog, store = world
+    first = await catalog.add(ALICE, imported())
+    s = await _source(store)
+
+    again = await catalog.add(ALICE, imported(), source_id=s.id)
+
+    assert again.catalog_id == first.catalog_id and again.source_id == s.id
+
+
+async def test_re_importing_never_moves_an_entry_to_a_different_source(world) -> None:
+    catalog, store = world
+    a = await _source(store, ref="main")
+    b = await _source(store, ref="v1")
+    entry = await catalog.add(ALICE, imported(), source_id=a.id)
+
+    again = await catalog.add(ALICE, imported(), source_id=b.id)
+
+    assert again.source_id == a.id and again.catalog_id == entry.catalog_id
+
+
+async def test_an_entry_cannot_be_linked_to_another_owners_source(world) -> None:
+    catalog, store = world
+    bobs = await _source(store, owner=BOB)
+
+    with pytest.raises(CatalogError, match="source"):
+        await catalog.add(ALICE, imported(), source_id=bobs.id)
+    assert (await catalog.list(ALICE)).total == 0
+
+
+async def test_an_unknown_source_id_is_refused_and_nothing_is_stored(world) -> None:
+    catalog, _ = world
+
+    with pytest.raises(CatalogError, match="source"):
+        await catalog.add(ALICE, imported(), source_id="nope")
+    assert (await catalog.list(ALICE)).total == 0
+
+
+async def test_the_list_filters_by_source_and_shows_the_source_on_each_row(world) -> None:
+    catalog, store = world
+    a = await _source(store, repo="o/one")
+    b = await _source(store, repo="o/two")
+    await catalog.add(ALICE, imported("from-a"), source_id=a.id)
+    await catalog.add(ALICE, imported("from-b"), source_id=b.id)
+    await catalog.add(ALICE, imported("loose"))
+
+    only_a = await catalog.list(ALICE, source_id=a.id)
+
+    assert [i.display_name for i in only_a.items] == ["from-a"]
+    assert only_a.items[0].source_id == a.id and only_a.items[0].source_repo == "o/one"
+    assert (await catalog.list(ALICE)).total == 3
+
+
+async def test_filtering_by_no_source_finds_the_cli_imports(world) -> None:
+    catalog, store = world
+    s = await _source(store)
+    await catalog.add(ALICE, imported("from-source"), source_id=s.id)
+    await catalog.add(ALICE, imported("from-cli"))
+
+    page = await catalog.list(ALICE, source_id="none")
+
+    assert [i.display_name for i in page.items] == ["from-cli"]
+
+
+async def test_filtering_by_another_owners_source_finds_nothing(world) -> None:
+    catalog, store = world
+    bobs = await _source(store, owner=BOB)
+    await catalog.add(BOB, imported("secret"), source_id=bobs.id)
+
+    assert (await catalog.list(ALICE, source_id=bobs.id)).total == 0
+
+
+# ---- sorting ---------------------------------------------------------------------------------------------------------
+
+
+async def _fill_sorted(catalog, store) -> None:
+    s1 = await _source(store, repo="o/aaa")
+    s2 = await _source(store, repo="o/zzz")
+    for name, src in (("charlie", s2), ("alpha", s1), ("bravo", s2)):
+        await catalog.add(
+            ALICE, imported(name, path=f"organized-skills/{name}/SKILL.md"), source_id=src.id
+        )
+
+
+async def test_the_default_sort_is_by_name(world) -> None:
+    catalog, store = world
+    await _fill_sorted(catalog, store)
+
+    assert [i.display_name for i in (await catalog.list(ALICE)).items] == [
+        "alpha",
+        "bravo",
+        "charlie",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [
+        ("name", ["alpha", "bravo", "charlie"]),
+        ("-name", ["charlie", "bravo", "alpha"]),
+        ("source", ["alpha", "bravo", "charlie"]),
+        ("-source", ["bravo", "charlie", "alpha"]),
+    ],
+)
+async def test_the_list_can_be_sorted(world, sort: str, expected: list[str]) -> None:
+    catalog, store = world
+    await _fill_sorted(catalog, store)
+
+    assert [i.display_name for i in (await catalog.list(ALICE, sort=sort)).items] == expected
+
+
+async def test_sorting_by_status_puts_the_ones_that_need_attention_first(world) -> None:
+    catalog, _ = world
+    a = await catalog.add(ALICE, imported("verified-one", path="organized-skills/a/SKILL.md"))
+    b = await catalog.add(ALICE, imported("imported-one", path="organized-skills/b/SKILL.md"))
+    await catalog.record_scan(
+        ALICE, a.catalog_id, scan_of(imported("verified-one", path="organized-skills/a/SKILL.md"))
+    )
+
+    names = [i.display_name for i in (await catalog.list(ALICE, sort="status")).items]
+
+    assert names == [
+        "imported-one",
+        "verified-one",
+    ]  # imported, needs_review, blocked, verified, installed
+    assert b.status == "imported"
+
+
+async def test_sorting_by_newest_import(world) -> None:
+    catalog, _ = world
+    await catalog.add(ALICE, imported("first", path="organized-skills/first/SKILL.md"))
+    await catalog.add(ALICE, imported("second", path="organized-skills/second/SKILL.md"))
+
+    assert [i.display_name for i in (await catalog.list(ALICE, sort="-imported")).items][
+        0
+    ] == "second"
+
+
+@pytest.mark.parametrize("sort", ["", "colour", "name;drop table", "-", "--name", "NAME"])
+async def test_an_unknown_sort_is_refused_never_interpolated(world, sort: str) -> None:
+    catalog, _ = world
+
+    with pytest.raises(CatalogError, match="sort"):
+        await catalog.list(ALICE, sort=sort)
+
+
+async def test_sorting_is_stable_across_pages(world) -> None:
+    catalog, store = world
+    s = await _source(store)
+    for i in range(7):
+        await catalog.add(
+            ALICE, imported(f"skill-{i:02}", path=f"organized-skills/s{i}/SKILL.md"), source_id=s.id
+        )
+
+    seen: list[str] = []
+    for offset in (0, 3, 6):
+        seen += [
+            i.display_name
+            for i in (await catalog.list(ALICE, limit=3, offset=offset, sort="-name")).items
+        ]
+
+    assert seen == sorted(seen, reverse=True) and len(set(seen)) == 7

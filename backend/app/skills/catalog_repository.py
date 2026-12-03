@@ -20,13 +20,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.db_store import (
     SkillCatalogRow,
     SkillCatalogTagRow,
     SkillScanRow,
+    SkillSourceRow,
 )
 from app.skills._log import logger as _logger
 from app.skills.importer.normalize import ImportedSkill
@@ -82,6 +83,7 @@ class CatalogEntry:
     imported_at: datetime
     promoted_by: str | None = None
     promotion_reason: str | None = None
+    source_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +103,8 @@ class CatalogSummary:
     needs_mcp: tuple[str, ...]
     needs_tools: tuple[str, ...]
     tags: tuple[str, ...]
+    source_id: str | None = None
+    source_repo: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +160,7 @@ def _entry(row: SkillCatalogRow) -> CatalogEntry:
         imported_at=row.imported_at,
         promoted_by=(promoted or {}).get("by"),
         promotion_reason=(promoted or {}).get("reason"),
+        source_id=row.source_id,
     )
 
 
@@ -174,6 +179,47 @@ def _scan(row: SkillScanRow) -> StoredScan:
     )
 
 
+_STATUS_ORDER = case(
+    {"imported": 0, "needs_review": 1, "blocked": 2, "verified": 3, "installed": 4},
+    value=SkillCatalogRow.status,
+    else_=9,
+)
+_SORTS: dict[str, tuple] = {
+    "name": (SkillCatalogRow.display_name.asc(), SkillCatalogRow.catalog_id.asc()),
+    "-name": (SkillCatalogRow.display_name.desc(), SkillCatalogRow.catalog_id.asc()),
+    "source": (
+        SkillSourceRow.repo.asc().nulls_last(),
+        SkillCatalogRow.display_name.asc(),
+        SkillCatalogRow.catalog_id.asc(),
+    ),
+    "-source": (
+        SkillSourceRow.repo.desc().nulls_last(),
+        SkillCatalogRow.display_name.asc(),
+        SkillCatalogRow.catalog_id.asc(),
+    ),
+    "status": (
+        _STATUS_ORDER.asc(),
+        SkillCatalogRow.display_name.asc(),
+        SkillCatalogRow.catalog_id.asc(),
+    ),
+    "-status": (
+        _STATUS_ORDER.desc(),
+        SkillCatalogRow.display_name.asc(),
+        SkillCatalogRow.catalog_id.asc(),
+    ),
+    "imported": (SkillCatalogRow.imported_at.asc(), SkillCatalogRow.catalog_id.asc()),
+    "-imported": (SkillCatalogRow.imported_at.desc(), SkillCatalogRow.catalog_id.asc()),
+}
+
+
+def _ordering(sort: str) -> tuple:
+    """A sort name is looked up here and NEVER interpolated: an unknown name is refused."""
+    try:
+        return _SORTS[sort]
+    except (KeyError, TypeError):
+        raise CatalogError(f"sort must be one of: {', '.join(_SORTS)}") from None
+
+
 def _like(text: str) -> str:
     """Escape LIKE wildcards so a filter such as '%' is a literal, not 'everything'."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -186,10 +232,20 @@ class CatalogRepository:
 
     # ---- import ---------------------------------------------------------------------------------
 
-    async def add(self, owner_id: str, skill: ImportedSkill) -> CatalogEntry:
+    async def add(
+        self, owner_id: str, skill: ImportedSkill, *, source_id: str | None = None
+    ) -> CatalogEntry:
         """Store an imported skill. The same source (repo, path, content) is stored once."""
         now = _now()
         async with self._sessions() as session, session.begin():
+            if source_id is not None:
+                owned = await session.scalar(
+                    select(SkillSourceRow.id).where(
+                        SkillSourceRow.owner_id == owner_id, SkillSourceRow.id == source_id
+                    )
+                )
+                if owned is None:
+                    raise CatalogError("source not found for this owner")
             existing = await session.scalar(
                 select(SkillCatalogRow).where(
                     SkillCatalogRow.owner_id == owner_id,
@@ -199,6 +255,8 @@ class CatalogRepository:
                 )
             )
             if existing is not None:
+                if existing.source_id is None and source_id is not None:
+                    existing.source_id = source_id  # attach; never MOVE an entry to another source
                 logger.info(
                     "skill_catalog_added",
                     owner=owner_id,
@@ -238,6 +296,7 @@ class CatalogRepository:
                 installed_revision_id=None,
                 imported_at=now,
                 updated_at=now,
+                source_id=source_id,
             )
             session.add(row)
             await session.flush()
@@ -301,7 +360,10 @@ class CatalogRepository:
         collection: str | None = None,
         status: str | None = None,
         q: str | None = None,
+        source_id: str | None = None,
+        sort: str = "name",
     ) -> CatalogPage:
+        order = _ordering(sort)
         if not 1 <= limit <= MAX_PAGE:
             raise CatalogError(f"limit must be between 1 and {MAX_PAGE}")
         if offset < 0:
@@ -309,6 +371,10 @@ class CatalogRepository:
         conditions = [SkillCatalogRow.owner_id == owner_id]
         if status:
             conditions.append(SkillCatalogRow.status == status)
+        if source_id == "none":
+            conditions.append(SkillCatalogRow.source_id.is_(None))
+        elif source_id:
+            conditions.append(SkillCatalogRow.source_id == source_id)
         if q and q.strip():
             pattern = f"%{_like(q.strip().lower())}%"
             conditions.append(
@@ -335,11 +401,30 @@ class CatalogRepository:
             rows = list(
                 await session.scalars(
                     select(SkillCatalogRow)
+                    .outerjoin(
+                        SkillSourceRow,
+                        and_(
+                            SkillSourceRow.owner_id == SkillCatalogRow.owner_id,
+                            SkillSourceRow.id == SkillCatalogRow.source_id,
+                        ),
+                    )
                     .where(*conditions)
-                    .order_by(SkillCatalogRow.display_name, SkillCatalogRow.catalog_id)
+                    .order_by(*order)
                     .limit(limit)
                     .offset(offset)
                 )
+            )
+            source_repos = dict(
+                (
+                    await session.execute(
+                        select(SkillSourceRow.id, SkillSourceRow.repo).where(
+                            SkillSourceRow.owner_id == owner_id,
+                            SkillSourceRow.id.in_(
+                                {r.source_id for r in rows if r.source_id} or {""}
+                            ),
+                        )
+                    )
+                ).all()
             )
             tag_rows = (
                 await session.execute(
@@ -370,6 +455,8 @@ class CatalogRepository:
                     needs_mcp=tuple(needs.get("mcp_servers", ())),
                     needs_tools=tuple(needs.get("tools", ())),
                     tags=tuple(sorted(by_entry.get(r.catalog_id, ()))),
+                    source_id=r.source_id,
+                    source_repo=source_repos.get(r.source_id) if r.source_id else None,
                 )
             )
         return CatalogPage(tuple(items), int(total or 0), limit, offset)

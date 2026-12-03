@@ -155,6 +155,10 @@ class GitHubFetcher:
         logger.info("github_ref_resolved", repo=repo_name, ref=ref[:60], commit=sha[:12])
         return sha
 
+    def extract(self, data: bytes, *, commit: str) -> dict[str, bytes | None]:
+        """Unpack an archive this fetcher downloaded, with this fetcher's limits."""
+        return extract_archive(data, self.limits, commit=commit)
+
     async def download(self, repo_name: str, commit: str) -> bytes:
         owner, repo = parse_repo(repo_name)
         if not _SHA.fullmatch(commit or ""):
