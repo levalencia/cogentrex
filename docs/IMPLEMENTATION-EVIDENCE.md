@@ -47,11 +47,11 @@ provides the validated, machine-readable baseline for capstone gap status and ev
 
 Legend: **Yes**, **Partial**, **No**, **N/A**.
 
-## Skill selection, projects and vector search (current Alembic head)
+## Skill selection, projects and vector search
 
-The current Alembic head is `20260930_30`. Revision `20260930_29` adds `pinned` to
-`project_skill_pins` and `project_skill_bindings`; revision `20260930_30` adds `skill_embeddings`
-(one vector per skill revision per embedding model, with the hash of the embedded text).
+Revision `20260930_29` adds `pinned` to `project_skill_pins` and `project_skill_bindings`; revision
+`20260930_30` adds `skill_embeddings` (one vector per skill revision per embedding model, with the hash
+of the embedded text).
 
 What changed, and why:
 
@@ -88,7 +88,7 @@ What is verified, and what is not:
 
 ## Runtime settings (current Alembic head)
 
-`20260930_28` is the last runtime-settings revision; the current Alembic head is `20260930_30` (see the next section). Revision `20260929_26` adds the durable
+`20260930_28` is the last runtime-settings revision; the current Alembic head is `20260930_31` (see the last section). Revision `20260929_26` adds the durable
 `runtime_settings` table behind the admin-editable limits (`GET`/`PUT /api/admin/runtime-settings`);
 `20260930_27` widens the per-call output-token range from 256..32000 to 256..128000; and
 `20260930_28` gives each setting its own database-enforced range, adding `max_response_chars`
@@ -166,6 +166,31 @@ Two direct observations were recorded for the pre-merge candidate and remain val
 
 These observations do not establish public deployment, broad skill-selection
 quality, arbitrary repository trust, or external production readiness.
+
+## Skills management: import, scan, trial and test bench (current Alembic head)
+
+The current Alembic head is `20260930_31`. It adds four tables: `skill_catalog` (imported skills with
+provenance, status and the translated SKILL.md), `skill_catalog_tags` (tags with their origin, indexed for
+filtering), `skill_scans` (one row per scan) and `skill_bench_runs` (bench evidence).
+
+What is enforced by the DATABASE, not by application code:
+
+- a `dangerous` scan can never carry an acceptance (CHECK constraint); an acceptance needs a person, a
+  reason and a time, or none of them;
+- `installed` requires a linked revision, and that link is owner-scoped like every other skill foreign key;
+- status, provenance quality, tag origin and bench kind are closed sets; a commit is exactly 40 characters;
+- bench runs record whether they were `mock`, and the column is mandatory.
+
+What is verified, and what is not:
+
+- Verified by deterministic tests: the scanner (rules, precision, bounds, logging), the importer, and the
+  migration on SQLite, including downgrade and round trip.
+- Corpus: 100 real skills from agent-god-mode and mattpocock/skills are pinned by commit and sha256
+  (`backend/tests/fixtures/skill_corpus/manifest.json`); the skill text is not stored in the repository and the
+  tests skip when the pinned checkouts are absent. The corpus contains **no malicious skill**: the real skills
+  prove the false-positive direction, and the dangerous path is proven with synthetic attacks labelled as such.
+- **Not verified:** the migration on PostgreSQL (SQLite only so far), scanner recall against real attacks, and the
+  quality of any imported skill with a live model.
 
 ## Quality gates
 

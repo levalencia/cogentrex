@@ -967,6 +967,139 @@ class SkillEmbeddingRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class SkillCatalogRow(Base):
+    """An imported skill before and after it is installed (see migration 20260930_31)."""
+
+    __tablename__ = "skill_catalog"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["installed_revision_id", "owner_id"],
+            ["skill_revisions.id", "skill_revisions.owner_id"],
+            name="fk_skill_catalog_revision_owner",
+        ),
+        CheckConstraint(
+            "status IN ('imported','needs_review','blocked','verified','installed')",
+            name="ck_skill_catalog_status",
+        ),
+        CheckConstraint(
+            "provenance_quality IN ('credited','declared','unknown')",
+            name="ck_skill_catalog_provenance_quality",
+        ),
+        CheckConstraint("length(commit_sha) = 40", name="ck_skill_catalog_commit"),
+        CheckConstraint(
+            "status <> 'installed' OR installed_revision_id IS NOT NULL",
+            name="ck_skill_catalog_installed_has_revision",
+        ),
+        Index("ix_skill_catalog_owner_status", "owner_id", "status"),
+        Index("ix_skill_catalog_owner_name", "owner_id", "display_name"),
+        Index("uq_skill_catalog_source", "owner_id", "repo", "path", "file_sha256", unique=True),
+    )
+    owner_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    catalog_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(String(2000), nullable=False)
+    repo: Mapped[str] = mapped_column(String(255), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_url: Mapped[str] = mapped_column(String(2000), nullable=False)
+    declared_author: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    declared_license: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    license_warning: Mapped[bool] = mapped_column(nullable=False)
+    provenance_quality: Mapped[str] = mapped_column(String(16), nullable=False)
+    upstream_repo: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    skill_md: Mapped[str] = mapped_column(Text, nullable=False)
+    references_json: Mapped[str] = mapped_column(Text, nullable=False)
+    extra_fields_json: Mapped[str] = mapped_column(Text, nullable=False)
+    needs_json: Mapped[str] = mapped_column(Text, nullable=False)
+    attachments_json: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    installed_revision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SkillCatalogTagRow(Base):
+    __tablename__ = "skill_catalog_tags"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "catalog_id"],
+            ["skill_catalog.owner_id", "skill_catalog.catalog_id"],
+            ondelete="CASCADE",
+            name="fk_skill_catalog_tag_entry",
+        ),
+        CheckConstraint(
+            "origin IN ('declared','collection','derived')", name="ck_skill_catalog_tag_origin"
+        ),
+        CheckConstraint("length(tag) >= 1", name="ck_skill_catalog_tag_not_empty"),
+        Index("ix_skill_catalog_tags_tag", "owner_id", "tag"),
+    )
+    owner_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    catalog_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tag: Mapped[str] = mapped_column(String(64), primary_key=True)
+    origin: Mapped[str] = mapped_column(String(16), primary_key=True)
+
+
+class SkillScanRow(Base):
+    __tablename__ = "skill_scans"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "catalog_id"],
+            ["skill_catalog.owner_id", "skill_catalog.catalog_id"],
+            ondelete="CASCADE",
+            name="fk_skill_scan_entry",
+        ),
+        CheckConstraint("verdict IN ('pass','warn','dangerous')", name="ck_skill_scan_verdict"),
+        CheckConstraint("length(content_hash) = 64", name="ck_skill_scan_hash"),
+        CheckConstraint(
+            "verdict <> 'dangerous' OR (accepted_by IS NULL AND accepted_reason IS NULL"
+            " AND accepted_at IS NULL)",
+            name="ck_skill_scan_dangerous_is_final",
+        ),
+        CheckConstraint(
+            "(accepted_by IS NULL AND accepted_reason IS NULL AND accepted_at IS NULL)"
+            " OR (accepted_by IS NOT NULL AND accepted_reason IS NOT NULL"
+            " AND accepted_at IS NOT NULL)",
+            name="ck_skill_scan_acceptance_complete",
+        ),
+        Index("ix_skill_scans_entry", "owner_id", "catalog_id", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    catalog_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    scanner_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False)
+    findings_json: Mapped[str] = mapped_column(Text, nullable=False)
+    truncated: Mapped[bool] = mapped_column(nullable=False)
+    accepted_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    accepted_reason: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SkillBenchRunRow(Base):
+    __tablename__ = "skill_bench_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "catalog_id"],
+            ["skill_catalog.owner_id", "skill_catalog.catalog_id"],
+            ondelete="CASCADE",
+            name="fk_skill_bench_entry",
+        ),
+        CheckConstraint("kind IN ('output','trigger')", name="ck_skill_bench_kind"),
+        Index("ix_skill_bench_entry", "owner_id", "catalog_id", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    catalog_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    suite_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    mock: Mapped[bool] = mapped_column(nullable=False)
+    metrics_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ProjectSkillPinRow(Base):
     # Project pin supporting visible Cogentrex-owned revisions.
     __tablename__ = "project_skill_pins"
@@ -1247,8 +1380,8 @@ class DatabaseStore:
                 revisions = tuple(result.scalars())
             except Exception as exc:
                 raise RuntimeError("database schema is not managed by Alembic") from exc
-        if revisions != ("20260930_30",):
-            raise RuntimeError("database schema is not at expected Alembic head 20260930_30")
+        if revisions != ("20260930_31",):
+            raise RuntimeError("database schema is not at expected Alembic head 20260930_31")
         logger.info("database_schema_verified", alembic_revision=revisions[0])
 
     @property
