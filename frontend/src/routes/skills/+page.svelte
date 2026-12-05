@@ -14,6 +14,9 @@
     addSource,
     STATUS_CHIP_ORDER,
     TRIAL_MAX_PROMPT,
+    addSuggestedSources,
+    getSuggestedSources,
+    type SuggestedSource,
     TRIAL_SCOPE_LABEL,
     canPromote,
     canTrial,
@@ -61,6 +64,7 @@
   let sort = $state<SortName>('name');
 
   // Registered sources (GitHub repositories). Failing to load them must never break the catalog below.
+  let suggested = $state<SuggestedSource[]>([]); // only the ones not registered yet
   let sources = $state<Source[]>([]);
   let sourcesError = $state('');
   let newRepo = $state('');
@@ -147,6 +151,34 @@
     applyFilters();
   }
 
+  async function loadSuggested() {
+    try {
+      const all = await getSuggestedSources();
+      suggested = all.items.filter((i) => !i.registered);
+    } catch {
+      suggested = []; // a convenience: the page works without it
+    }
+  }
+
+  async function doAddSuggested(repo?: string) {
+    if (sourceBusy) return;
+    sourceBusy = 'suggested';
+    sourceNotice = '';
+    try {
+      const r = repo ? await addSuggestedSources(repo) : await addSuggestedSources();
+      say(
+        r.added
+          ? `${r.added} ${r.added === 1 ? 'source' : 'sources'} added. Nothing was downloaded: sync a source to see what it holds.`
+          : 'Nothing new to add: they were already registered.',
+        r.failed ? 'warn' : 'ok',
+      );
+      await Promise.all([loadSources(), loadSuggested()]);
+    } catch (e) {
+      say(e instanceof Error ? e.message : 'Could not add the suggested sources', 'bad');
+    }
+    sourceBusy = null;
+  }
+
   async function loadSources() {
     sourcesError = '';
     try {
@@ -192,7 +224,7 @@
       } else {
         say(`Sync failed: ${SOURCE_ERROR_LABEL[r.error_code ?? ''] ?? 'the sync failed'}.`, 'bad');
       }
-      await Promise.all([loadSources(), loadList(), loadTags()]);
+      await Promise.all([loadSources(), loadSuggested(), loadList(), loadTags()]);
     } catch (e) {
       say(e instanceof Error ? e.message : 'Could not sync the source', 'bad');
     }
@@ -358,7 +390,7 @@
       projects = [];
     }
     const wanted = $page.url.searchParams.get('skill');
-    await Promise.all([loadList(), loadTags(), loadSources()]);
+    await Promise.all([loadList(), loadTags(), loadSources(), loadSuggested()]);
     if (wanted) select(wanted);
   });
 </script>
@@ -395,6 +427,28 @@
         <strong>No sources yet.</strong> Add a public GitHub repository as <code>owner/name</code>, for example
         <code>levalencia/agent-god-mode</code>. Only github.com is ever contacted, and only that repository's text files are read.
       </p>
+    {/if}
+
+
+    {#if suggested.length}
+      <div class="suggested" data-testid="suggested-panel">
+        <div class="suggested-head">
+          <strong>Well-known sources</strong>
+          <span class="meta">{suggested.length} not added yet. Adding only records where to look: nothing is downloaded, scanned or installed until you sync and review.</span>
+          <button class="ghost" onclick={() => doAddSuggested()} disabled={sourceBusy !== null} data-testid="suggested-add-all">
+            Add all {suggested.length}
+          </button>
+        </div>
+        <ul class="suggested-list">
+          {#each suggested as item (item.repo)}
+            <li>
+              <span class="suggested-repo">{item.repo}</span>
+              <span class="meta">{item.why}</span>
+              <button class="ghost" onclick={() => doAddSuggested(item.repo)} disabled={sourceBusy !== null} data-testid="suggested-add-{item.repo}" aria-label={`Add ${item.repo}`}>Add</button>
+            </li>
+          {/each}
+        </ul>
+      </div>
     {/if}
 
     <ul class="source-list">
@@ -782,6 +836,13 @@
   .sources h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); margin: 0; display: flex; gap: 0.4rem; align-items: center; }
   .hint code { background: var(--bg, #0a0f16); padding: 0.05rem 0.35rem; border-radius: 0.3rem; font-size: 0.75rem; }
   .source-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+  .suggested { border: 1px dashed var(--border); border-radius: 0.6rem; padding: 0.6rem 0.75rem; display: grid; gap: 0.5rem; }
+  .suggested-head { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .suggested-head .meta { flex: 1; min-width: 14rem; }
+  .suggested-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; max-height: 14rem; overflow: auto; }
+  .suggested-list li { display: flex; gap: 0.6rem; align-items: center; }
+  .suggested-repo { font-weight: 600; font-size: 0.8rem; min-width: 15rem; }
+  .suggested-list .meta { flex: 1; }
   .source-row { border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.6rem 0.75rem; display: grid; gap: 0.3rem; }
   .source-row[data-status='failed'] { border-color: var(--error); }
   .source-main { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }

@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   promoteEntry: vi.fn(),
   runTrial: vi.fn(),
   getFacets: vi.fn(),
+  getSuggestedSources: vi.fn(),
+  addSuggestedSources: vi.fn(),
 }));
 vi.mock('$lib/skills-admin', async (importOriginal) => {
   const real = await importOriginal<typeof import('$lib/skills-admin')>();
@@ -126,6 +128,7 @@ beforeEach(() => {
   api.listSources.mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
   api.getEntry.mockResolvedValue(detail());
   api.getRequirements.mockResolvedValue(readyReq);
+  api.getSuggestedSources.mockResolvedValue({ items: [{ repo: 'anthropics/skills', ref: 'main', why: 'reference skills', registered: true }, { repo: 'huggingface/skills', ref: 'main', why: 'ml and datasets', registered: false }, { repo: 'obra/superpowers', ref: 'main', why: 'methodology', registered: false }], registered: 1, missing: 2 });
   api.getFacets.mockResolvedValue({ total: 5, status: [{ value: 'imported', count: 3 }, { value: 'verified', count: 1 }, { value: 'installed', count: 1 }], sources: [{ id: 's1', repo: 'acme/skills', ref: 'main', count: 4 }], no_source: 1 });
   vi.mocked(isAdmin).mockReturnValue(true);
   vi.mocked(goto).mockReset();
@@ -997,5 +1000,88 @@ describe('filter chips with counts', () => {
     await fireEvent.click(screen.getByTestId('scan-btn'));
 
     await waitFor(() => expect(api.getFacets.mock.calls.length).toBeGreaterThan(before));
+  });
+});
+
+
+describe('suggested sources', () => {
+  it('offers the suggestions that are not registered yet, with the reason for each', async () => {
+    render(Page);
+
+    const panel = await screen.findByTestId('suggested-panel');
+    expect(within(panel).getByText('huggingface/skills')).toBeTruthy();
+    expect(panel.textContent).toContain('ml and datasets');
+    expect(within(panel).queryByText('anthropics/skills')).toBeNull(); // already registered: not offered again
+  });
+
+  it('says how many are missing on the add-all button', async () => {
+    render(Page);
+
+    expect((await screen.findByTestId('suggested-add-all')).textContent).toContain('2');
+  });
+
+  it('adding all calls the server once, tells what was added and reloads the sources', async () => {
+    api.addSuggestedSources.mockResolvedValue({ added: 2, already_registered: 1, failed: 0 });
+    render(Page);
+
+    await fireEvent.click(await screen.findByTestId('suggested-add-all'));
+
+    await waitFor(() => expect(api.addSuggestedSources).toHaveBeenCalledTimes(1));
+    expect(api.addSuggestedSources).toHaveBeenCalledWith();
+    expect((await screen.findByTestId('source-notice')).textContent).toContain('2 sources added');
+    expect(api.listSources.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('says plainly that registering downloads and imports nothing', async () => {
+    render(Page);
+
+    expect((await screen.findByTestId('suggested-panel')).textContent).toMatch(/downloads nothing|nothing is downloaded/i);
+  });
+
+  it('adding one suggestion sends only that repository', async () => {
+    api.addSuggestedSources.mockResolvedValue({ added: 1, already_registered: 0, failed: 0 });
+    render(Page);
+
+    await fireEvent.click(await screen.findByTestId('suggested-add-huggingface/skills'));
+
+    await waitFor(() => expect(api.addSuggestedSources).toHaveBeenCalledWith('huggingface/skills'));
+  });
+
+  it('hides the panel when everything is already registered', async () => {
+    api.getSuggestedSources.mockResolvedValue({ items: [{ repo: 'anthropics/skills', ref: 'main', why: 'x', registered: true }], registered: 1, missing: 0 });
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    expect(screen.queryByTestId('suggested-panel')).toBeNull();
+  });
+
+  it('keeps the page usable when the suggestions cannot load', async () => {
+    api.getSuggestedSources.mockRejectedValue(new Error('boom'));
+    render(Page);
+
+    expect(await screen.findByTestId('skill-card')).toBeTruthy();
+    expect(screen.queryByTestId('suggested-panel')).toBeNull();
+  });
+
+  it('shows the server reason when adding fails', async () => {
+    api.addSuggestedSources.mockRejectedValue(new Error('an owner can register at most 50 sources'));
+    render(Page);
+
+    await fireEvent.click(await screen.findByTestId('suggested-add-all'));
+
+    expect((await screen.findByTestId('source-notice')).textContent).toContain('at most 50');
+  });
+
+  it('prevents a double click from sending two requests', async () => {
+    let release: (v: unknown) => void = () => {};
+    api.addSuggestedSources.mockReturnValue(new Promise((r) => (release = r)));
+    render(Page);
+    const button = await screen.findByTestId('suggested-add-all');
+
+    await fireEvent.click(button);
+    await fireEvent.click(button);
+    release({ added: 2, already_registered: 0, failed: 0 });
+
+    await waitFor(() => expect(api.addSuggestedSources).toHaveBeenCalledTimes(1));
   });
 });

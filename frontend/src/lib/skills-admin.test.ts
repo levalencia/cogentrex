@@ -18,6 +18,8 @@ import {
   type Source,
   canPromote,
   canTrial,
+  getSuggestedSources,
+  addSuggestedSources,
   getFacets,
   buildFacetsQuery,
   STATUS_CHIP_ORDER,
@@ -611,5 +613,59 @@ describe('facets (the counts on the filter chips)', () => {
 
   it('lists the statuses in the order a skill moves through them', () => {
     expect(STATUS_CHIP_ORDER).toEqual(['imported', 'needs_review', 'blocked', 'verified', 'installed']);
+  });
+});
+
+
+describe('suggested sources', () => {
+  const list = {
+    items: [
+      { repo: 'anthropics/skills', ref: 'main', why: 'reference', registered: true },
+      { repo: 'huggingface/skills', ref: 'main', why: 'ml', registered: false },
+    ],
+    registered: 1,
+    missing: 1,
+  };
+
+  it('reads the curated list with what is already registered', async () => {
+    fetchMock.mockResolvedValue(json(list));
+
+    const result = await getSuggestedSources();
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/suggested-sources');
+    expect(result.items).toHaveLength(2);
+    expect(result.missing).toBe(1);
+  });
+
+  it('survives a malformed body with safe empty values', async () => {
+    fetchMock.mockResolvedValue(json({ nonsense: 1 }));
+
+    expect(await getSuggestedSources()).toEqual({ items: [], registered: 0, missing: 0 });
+  });
+
+  it('adds every missing suggestion with an empty body', async () => {
+    fetchMock.mockResolvedValue(json({ added: 19, already_registered: 1, failed: 0 }));
+
+    const result = await addSuggestedSources();
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/suggested-sources/add');
+    expect((init as RequestInit).method).toBe('POST');
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({});
+    expect(result.added).toBe(19);
+  });
+
+  it('adds one suggestion by repository', async () => {
+    fetchMock.mockResolvedValue(json({ added: 1, already_registered: 0, failed: 0 }));
+
+    await addSuggestedSources('huggingface/skills');
+
+    expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toEqual({ repo: 'huggingface/skills' });
+  });
+
+  it('turns a refusal into a readable error', async () => {
+    fetchMock.mockResolvedValue(json({ detail: 'x' }, 403));
+
+    await expect(addSuggestedSources()).rejects.toMatchObject({ status: 403 });
   });
 });

@@ -24,6 +24,7 @@ from app.skills.catalog_repository import (
     CatalogRepository,
     NotPromotableError,
 )
+from app.skills.default_sources import DEFAULT_SOURCES, find_suggestion
 from app.skills.facts import DEFAULT_NATIVE_TOOLS, build_project_facts
 from app.skills.importer.scanner import scan_bundle
 from app.skills.parser import parse_skill_markdown
@@ -507,6 +508,77 @@ async def add_source(
     if not existed:
         await _audit(request, user, "skill_source_add", source.id, "success")
     return _source_view(source)
+
+
+class SuggestedAdd(BaseModel):
+    """Add one suggestion by name, or every missing one when no repository is given."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: str | None = Field(default=None, min_length=1, max_length=201)
+
+
+async def _registered_keys(request: Request, owner_id: str) -> set[tuple[str, str]]:
+    page = await _sources(request).list(owner_id, limit=500)
+    return {(s.repo.lower(), s.ref) for s in page.items}
+
+
+@router.get("/suggested-sources")
+async def suggested_sources(
+    request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    """The curated list, marked with which entries are already registered. No network."""
+    await _limit(request, user, "read")
+    have = await _registered_keys(request, user["user_id"])
+    items = [
+        {
+            "repo": item.repo,
+            "ref": item.ref,
+            "why": item.why,
+            "registered": (item.repo.lower(), item.ref) in have,
+        }
+        for item in DEFAULT_SOURCES
+    ]
+    registered = sum(1 for i in items if i["registered"])
+    return {"items": items, "registered": registered, "missing": len(items) - registered}
+
+
+@router.post("/suggested-sources/add")
+async def add_suggested_sources(
+    body: SuggestedAdd,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, int]:
+    """Register suggestions. Downloads, scans and installs nothing; it records where to look."""
+    await _limit(request, user, "write")
+    if body.repo is not None:
+        chosen = find_suggestion(body.repo)
+        if chosen is None:
+            raise HTTPException(
+                status_code=422, detail="that repository is not in the suggested list"
+            )
+        wanted = [chosen]
+    else:
+        wanted = list(DEFAULT_SOURCES)
+    owner = user["user_id"]
+    who = str(user.get("username") or owner)
+    have = await _registered_keys(request, owner)
+    added = already = failed = 0
+    for item in wanted:
+        if (item.repo.lower(), item.ref) in have:
+            already += 1
+            continue
+        try:
+            await _sources(request).add(owner, repo=item.repo, ref=item.ref, created_by=who)
+        except SourceError:
+            failed += 1
+            continue
+        added += 1
+    logger.info(
+        "skill_suggested_sources_added", owner=owner, added=added, already=already, failed=failed
+    )
+    if added:
+        await _audit(request, user, "skill_source_add_suggested", f"{added}_sources", "success")
+    return {"added": added, "already_registered": already, "failed": failed}
 
 
 @router.get("/sources/{source_id}")

@@ -459,6 +459,38 @@ export function isValidRepo(value: string): boolean {
   return REPO.test(repo) && !repo.endsWith('.git') && !repo.split('/')[1]?.match(/^\.+$/);
 }
 
+export type SuggestedSource = { repo: string; ref: string; why: string; registered: boolean };
+export type SuggestedSources = { items: SuggestedSource[]; registered: number; missing: number };
+export type SuggestedAddResult = { added: number; already_registered: number; failed: number };
+
+/** The curated list of well-known public skill repositories, marked with what is already registered. */
+export async function getSuggestedSources(): Promise<SuggestedSources> {
+  const response = await authenticatedFetch(`${BASE}/suggested-sources`);
+  if (!response.ok) throw await failure(response, 'Could not load the suggested sources');
+  const body = await response.json().catch(() => ({}));
+  return {
+    items: Array.isArray(body?.items) ? (body.items as SuggestedSource[]) : [],
+    registered: typeof body?.registered === 'number' ? body.registered : 0,
+    missing: typeof body?.missing === 'number' ? body.missing : 0,
+  };
+}
+
+/** Register one suggestion, or every missing one. Downloads and installs nothing. */
+export async function addSuggestedSources(repo?: string): Promise<SuggestedAddResult> {
+  const response = await authenticatedFetch(`${BASE}/suggested-sources/add`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(repo ? { repo } : {}),
+  });
+  if (!response.ok) throw await failure(response, 'Could not add the suggested sources');
+  const body = await response.json().catch(() => ({}));
+  return {
+    added: typeof body?.added === 'number' ? body.added : 0,
+    already_registered: typeof body?.already_registered === 'number' ? body.already_registered : 0,
+    failed: typeof body?.failed === 'number' ? body.failed : 0,
+  };
+}
+
 export async function listSources(): Promise<SourcePage> {
   const response = await authenticatedFetch(`${BASE}/sources`);
   if (!response.ok) throw await failure(response, 'Could not load the sources');
