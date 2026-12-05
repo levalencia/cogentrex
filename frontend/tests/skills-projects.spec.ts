@@ -173,7 +173,7 @@ test('the chosen project is the one used by the next chat message', async ({ pag
 
 test('enabling a skill does not pin it; pinning is a separate control', async ({ page }) => {
   const state = await backend(page, { admin: false });
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
   const enable = page.getByRole('switch', { name: 'Enable code-review' });
   const pin = page.getByRole('checkbox', { name: 'Always include code-review' });
   await expect(pin).toBeDisabled();
@@ -199,7 +199,7 @@ test('enabling a skill does not pin it; pinning is a separate control', async ({
 
 test('the chat skill chip searches by a word, lets the user tick skills, and sends them with ONE message', async ({ page }) => {
   const state = await backend(page, { admin: false });
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
   for (const name of ['code-review', 'performance-analysis']) {
     await page.getByRole('switch', { name: `Enable ${name}` }).click();
   }
@@ -257,7 +257,8 @@ test('Escape closes the picker without choosing anything', async ({ page }) => {
 
 test('only an administrator sees the create-skill form, and it sends every file', async ({ page }) => {
   const state = await backend(page, { admin: true });
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
+  await page.getByRole('button', { name: '+ New skill' }).click();
   const form = page.getByRole('form', { name: 'Create a skill' });
   await expect(form).toBeVisible();
 
@@ -281,7 +282,7 @@ test('only an administrator sees the create-skill form, and it sends every file'
 
 test('a non-administrator never sees the create-skill form', async ({ page }) => {
   await backend(page, { admin: false });
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
 
   await expect(page.getByRole('heading', { name: 'Skills Catalog' })).toBeVisible();
   await expect(page.getByRole('form', { name: 'Create a skill' })).toHaveCount(0);

@@ -34,7 +34,7 @@ test('creates, discovers, disables/enables server and tool without execution', a
     await json(route, servers[0]);
   });
 
-  await page.goto('/settings');
+  await page.goto('/settings#integrations');
   await page.getByLabel('Integration name').fill('Docs');
   await page.getByRole('button', { name: 'Add integration' }).click();
   await expect(page.getByTestId('mcp-server')).toContainText('unknown');
@@ -55,7 +55,7 @@ test('shows owner-safe errors and keeps MCP controls touch-safe without overflow
   await mockSettingsBase(page);
   await page.route('**/api/mcp/servers?**', route => json(route, { detail: { code: 'owner_mismatch' } }, 403));
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/settings');
+  await page.goto('/settings#integrations');
   await expect(page.getByRole('heading', { name: 'MCP integrations' })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('belongs to another owner');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

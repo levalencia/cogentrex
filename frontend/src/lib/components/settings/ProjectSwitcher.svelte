@@ -181,7 +181,7 @@
   select{min-width:14rem;max-width:100%}
   input{flex:1 1 14rem;min-width:0}
   input[aria-invalid='true']{border-color:#e5534b}
-  button{display:inline-flex;align-items:center;gap:.35rem;min-height:40px;padding:.4rem .8rem;border-radius:.5rem;border:1px solid var(--border);background:transparent;color:inherit;font:inherit;cursor:pointer}
+  button{display:inline-flex;align-items:center;gap:.35rem;min-height:44px;padding:.4rem .8rem;border-radius:.5rem;border:1px solid var(--border);background:transparent;color:inherit;font:inherit;cursor:pointer}
   button:disabled{opacity:.45;cursor:not-allowed}
   button.primary{background:var(--accent,#ff8a1f);border-color:var(--accent,#ff8a1f);color:#0d1117;font-weight:600}
   .help{flex-basis:100%;margin:0;font-size:.76rem;color:var(--muted)}

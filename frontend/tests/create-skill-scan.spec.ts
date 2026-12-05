@@ -42,7 +42,8 @@ async function backend(page: Page) {
 }
 
 async function open(page: Page) {
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
+  await page.getByRole('button', { name: '+ New skill' }).click();
   await page.getByRole('form', { name: 'Create a skill' }).waitFor();
 }
 const form = (page: Page) => page.getByRole('form', { name: 'Create a skill' });
