@@ -12,6 +12,7 @@
     SkillsAdminError,
     acceptWarning,
     addSource,
+    STATUS_CHIP_ORDER,
     TRIAL_MAX_PROMPT,
     TRIAL_SCOPE_LABEL,
     canPromote,
@@ -19,6 +20,7 @@
     deleteSource,
     describeSync,
     getEntry,
+    getFacets,
     getRequirements,
     isValidRepo,
     listCatalog,
@@ -31,6 +33,7 @@
     syncSource,
     type CatalogItem,
     type EntryDetail,
+    type FacetCounts,
     type Requirements,
     type SortName,
     type Source,
@@ -43,6 +46,7 @@
   const PAGE_SIZE = 24;
   const STATUSES: Status[] = ['imported', 'needs_review', 'blocked', 'verified', 'installed'];
 
+  let facets = $state<FacetCounts | null>(null); // counts on the chips; absent if they cannot load
   let items = $state<CatalogItem[]>([]);
   let total = $state(0);
   let offset = $state(0);
@@ -121,6 +125,26 @@
       total = 0;
     }
     loading = false;
+    void loadFacets();
+  }
+
+  // The chips are a convenience: if their counts cannot load, the list and the dropdowns still work.
+  async function loadFacets() {
+    try {
+      facets = await getFacets({ q, tag, status, sourceId: sourceFilter });
+    } catch {
+      facets = null;
+    }
+  }
+
+  function chooseStatus(next: Status | '') {
+    status = status === next ? '' : next;
+    applyFilters();
+  }
+
+  function chooseSource(next: string) {
+    sourceFilter = sourceFilter === next ? '' : next;
+    applyFilters();
   }
 
   async function loadSources() {
@@ -431,6 +455,38 @@
     {#if sourceNotice}<p class="notice {sourceTone}" role={sourceTone === 'bad' ? 'alert' : 'status'} data-testid="source-notice" data-tone={sourceTone}>{sourceNotice}</p>{/if}
   </section>
 
+  {#if facets}
+    <section class="facets" aria-label="Quick filters" data-testid="facet-bar">
+      <div class="facet-row" role="group" aria-label="Filter by status">
+        <span class="facet-label">Status</span>
+        <button class="fchip" class:on={status === ''} aria-pressed={status === ''} onclick={() => chooseStatus('')} data-testid="chip-status-all">
+          All <span>{facets.total}</span>
+        </button>
+        {#each STATUS_CHIP_ORDER as s (s)}
+          {@const n = facets.status.find((f) => f.value === s)?.count ?? 0}
+          {#if n > 0 || status === s}
+            <button class="fchip s-{s}" class:on={status === s} aria-pressed={status === s} onclick={() => chooseStatus(s)} data-testid="chip-status-{s}">
+              {STATUS_LABEL[s]} <span>{n}</span>
+            </button>
+          {/if}
+        {/each}
+      </div>
+      <div class="facet-row" role="group" aria-label="Filter by source">
+        <span class="facet-label">Source</span>
+        {#each facets.sources as src (src.id)}
+          <button class="fchip" class:on={sourceFilter === src.id} aria-pressed={sourceFilter === src.id} onclick={() => chooseSource(src.id)} data-testid="chip-source-{src.id}">
+            {src.ref === 'main' ? src.repo : `${src.repo}@${src.ref}`} <span>{src.count}</span>
+          </button>
+        {/each}
+        {#if facets.no_source > 0 || sourceFilter === 'none'}
+          <button class="fchip" class:on={sourceFilter === 'none'} aria-pressed={sourceFilter === 'none'} onclick={() => chooseSource('none')} data-testid="chip-source-none">
+            Command line <span>{facets.no_source}</span>
+          </button>
+        {/if}
+      </div>
+    </section>
+  {/if}
+
   <section class="filters" aria-label="Filters">
     <input
       type="search"
@@ -697,6 +753,19 @@
   input[type='search'], select, textarea { background: var(--bg-tertiary, #151c26); color: var(--text-primary, #f3f7fb); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.4rem 0.6rem; font-size: 0.8rem; }
   input[type='search'] { min-width: 16rem; }
   textarea { width: 100%; resize: vertical; }
+  .facets { display: flex; flex-direction: column; gap: 0.5rem; background: var(--bg-secondary, #10161f); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.7rem 0.8rem; }
+  .facet-row { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+  .facet-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); width: 4.2rem; flex-shrink: 0; }
+  .fchip { background: var(--bg-tertiary, #151c26); border: 1px solid var(--border); color: var(--text-secondary, #aab4c3); border-radius: 999px; padding: 0.2rem 0.7rem; font-size: 0.76rem; cursor: pointer; min-height: 1.9rem; }
+  .fchip { display: inline-flex; align-items: center; gap: 0.45rem; line-height: 1.2; }
+  .fchip span { background: rgba(255,255,255,0.09); color: var(--text-secondary, #aab4c3); border-radius: 999px; padding: 0.02rem 0.45rem; font-size: 0.7rem; font-variant-numeric: tabular-nums; }
+  .fchip:hover { border-color: var(--accent); color: var(--text-primary, #f3f7fb); }
+  .fchip.on { background: var(--accent); border-color: var(--accent); color: #12161c; font-weight: 700; }
+  .fchip.on span { background: rgba(18,22,28,0.18); color: #12161c; }
+  .fchip.s-blocked:not(.on) { border-color: var(--error); }
+  .fchip.s-needs_review:not(.on) { border-color: var(--warning); }
+  .fchip.s-installed:not(.on) { border-color: var(--success); }
+  @media (max-width: 40rem) { .facet-label { width: 100%; } }
   .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; width: 100%; }
   .chip { background: var(--bg-tertiary, #151c26); border: 1px solid var(--border); color: var(--text-secondary, #aab4c3); border-radius: 999px; padding: 0.15rem 0.6rem; font-size: 0.72rem; cursor: pointer; }
   .chip span { color: var(--text-muted, #7f8b9b); margin-left: 0.25rem; }
@@ -751,7 +820,7 @@
   .n-missing, .n-blocked { border-color: var(--warning); }
   .n-unavailable { border-color: var(--error); }
   .findings code, .body, pre { font-size: 0.7rem; background: var(--bg, #0a0f16); border-radius: 0.4rem; padding: 0.3rem 0.5rem; overflow-x: auto; flex-basis: 100%; }
-  .body { white-space: pre-wrap; max-height: 20rem; overflow: auto; }
+  .body { white-space: pre-wrap; max-height: 20rem; min-height: 8rem; flex-shrink: 0; overflow: auto; }
   .verdict { display: flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.85rem; }
   .v-pass { color: var(--success); } .v-warn { color: var(--warning); } .v-dangerous { color: var(--error); }
   .verdict small { font-weight: 400; color: var(--text-muted, #7f8b9b); }

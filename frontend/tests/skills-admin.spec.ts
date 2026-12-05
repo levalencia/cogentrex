@@ -104,6 +104,26 @@ async function backend(page: Page, opts: { admin: boolean; empty?: boolean; sour
     state.sources = state.sources.filter((s) => s.id !== id);
     return r.fulfill(json({ id, entries_detached: detached }));
   });
+  await page.route(/\/api\/skills-admin\/facets(\?.*)?$/, (r) => {
+    const url = new URL(r.request().url());
+    const tag = url.searchParams.get('tag');
+    const status = url.searchParams.get('status');
+    const sourceId = url.searchParams.get('source_id');
+    const q = (url.searchParams.get('q') ?? '').toLowerCase();
+    const base = [...state.entries.values()].filter((e) => (!tag || e.tags.includes(tag)) && (!q || e.display_name.includes(q)));
+    const forStatus = base.filter((e) => !sourceId || (sourceId === 'none' ? e.source_id === null : e.source_id === sourceId));
+    const forSource = base.filter((e) => !status || e.status === status);
+    const count = (list: Entry[], key: (e: Entry) => string) => { const m = new Map<string, number>(); for (const e of list) m.set(key(e), (m.get(key(e)) ?? 0) + 1); return m; };
+    const byStatus = count(forStatus, (e) => e.status);
+    const bySource = count(forSource, (e) => e.source_id ?? 'none');
+    const order = ['imported', 'needs_review', 'blocked', 'verified', 'installed'];
+    return r.fulfill(json({
+      total: forStatus.filter((e) => !status || e.status === status).length,
+      status: order.filter((o) => byStatus.has(o)).map((o) => ({ value: o, count: byStatus.get(o) })),
+      sources: state.sources.map((s) => ({ id: s.id, repo: s.repo, ref: s.ref, count: bySource.get(s.id) ?? 0 })),
+      no_source: bySource.get('none') ?? 0,
+    }));
+  });
   await page.route('**/api/skills-admin/tags', (r) => {
     const counts = new Map<string, number>();
     for (const e of state.entries.values()) for (const t of e.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
@@ -361,6 +381,23 @@ test('the skill text is hidden until the administrator asks to read it', async (
   await expect(page.getByTestId('skill-body')).toContainText('Extract text.');
 });
 
+test('the skill text stays readable after a scan, when the panel has more in it', async ({ page }) => {
+  await backend(page, { admin: true });
+  await page.goto('/skills');
+  await page.getByTestId('skill-card').filter({ hasText: 'pdf-tools' }).click();
+  await page.getByTestId('scan-btn').click();
+  await expect(page.getByTestId('detail-status')).toHaveText('Scan passed');
+
+  await page.getByRole('button', { name: /Read the skill text/ }).click();
+
+  const body = page.getByTestId('skill-body');
+  await expect(body).toContainText('Extract text.');
+  const box = await body.boundingBox();
+  expect(box!.height).toBeGreaterThan(60); // a collapsed box is a few pixels tall
+  await body.scrollIntoViewIfNeeded();
+  await expect(body).toBeInViewport({ ratio: 0.9 });
+});
+
 test('installing without scanning is refused by the server and the page says why', async ({ page }) => {
   await backend(page, { admin: true });
   await page.goto('/skills');
@@ -578,4 +615,58 @@ test('a dangerous skill verified from its card shows no install path at all', as
 
   await expect(bad).toHaveAttribute('data-status', 'blocked');
   await expect(bad.getByRole('button', { name: /install|accept|verify/i })).toHaveCount(0);
+});
+
+
+test('status and source chips filter the catalog and show live counts', async ({ page }) => {
+  const state = await backend(page, { admin: true });
+  await page.goto('/skills');
+  await page.getByTestId('skill-card').first().waitFor();
+
+  await expect(page.getByTestId('chip-status-all')).toContainText('5');
+  await expect(page.getByTestId('chip-status-imported')).toContainText('5');
+  await expect(page.getByTestId('chip-status-verified')).toHaveCount(0);
+
+  await page.getByTestId('skill-card').filter({ hasText: 'pdf-tools' }).click();
+  await page.getByTestId('scan-btn').click();
+  await expect(page.getByTestId('detail-status')).toHaveText('Scan passed');
+
+  await expect(page.getByTestId('chip-status-verified')).toContainText('1');
+  await expect(page.getByTestId('chip-status-imported')).toContainText('4');
+
+  await page.getByTestId('chip-status-verified').click();
+  await expect(page.getByTestId('skill-card')).toHaveCount(1);
+  await expect(page.getByTestId('chip-status-verified')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('chip-status-imported')).toContainText('4'); // other chips keep their counts
+  const heights = await page.locator('[data-testid^="chip-status-"], [data-testid^="chip-source-"]').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+  expect(new Set(heights).size).toBe(1); // every chip in both rows has the same height
+  const labelLefts = await page.locator('.facet-label').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+  expect(new Set(labelLefts).size).toBe(1); // STATUS and SOURCE start at the same x
+  await shot(page, '6-status-chip');
+
+  await page.getByTestId('chip-status-all').click();
+  await expect(page.getByTestId('skill-card')).toHaveCount(5);
+  expect(state.catalogUrls.at(-1)).not.toContain('status=');
+});
+
+test('a source chip filters to that source and the command line chip to the rest', async ({ page }) => {
+  await backend(page, { admin: true });
+  await page.goto('/skills');
+  await page.getByTestId('source-repo-input').fill('levalencia/agent-god-mode');
+  await page.getByTestId('source-add').click();
+  await expect(page.getByTestId('source-row')).toContainText('levalencia/agent-god-mode');
+  await page.getByTestId('source-row').getByRole('button', { name: /^Sync/ }).click();
+  await expect(page.getByTestId('source-notice')).toContainText('2 new');
+  await expect(page.getByTestId('skill-card')).toHaveCount(7);
+
+  await expect(page.getByTestId('chip-source-none')).toContainText('5');
+  const sourceChip = page.locator('[data-testid^="chip-source-src-"]');
+  await expect(sourceChip).toContainText('levalencia/agent-god-mode');
+  await expect(sourceChip).toContainText('2');
+
+  await sourceChip.click();
+  await expect(page.getByTestId('skill-card')).toHaveCount(2);
+  await page.getByTestId('chip-source-none').click();
+  await expect(page.getByTestId('skill-card')).toHaveCount(5);
+  await shot(page, '7-source-chip');
 });

@@ -18,6 +18,9 @@ import {
   type Source,
   canPromote,
   canTrial,
+  getFacets,
+  buildFacetsQuery,
+  STATUS_CHIP_ORDER,
   runTrial,
   TRIAL_SCOPE_LABEL,
   getEntry,
@@ -560,5 +563,53 @@ describe('runTrial', () => {
   it('says plainly what a trial does not cover', () => {
     expect(TRIAL_SCOPE_LABEL).toMatch(/one model turn/i);
     expect(TRIAL_SCOPE_LABEL).toMatch(/no tools/i);
+  });
+});
+
+
+describe('facets (the counts on the filter chips)', () => {
+  const body = {
+    total: 3,
+    status: [{ value: 'imported', count: 2 }, { value: 'verified', count: 1 }],
+    sources: [{ id: 's1', repo: 'acme/skills', ref: 'main', count: 3 }],
+    no_source: 1,
+  };
+
+  it('asks with the same filters as the list, minus paging and sort', () => {
+    const query = buildFacetsQuery({ q: 'pdf', tag: 'docs', status: 'verified', sourceId: 's1', limit: 24, offset: 48, sort: '-name' });
+
+    expect(query).toBe('tag=docs&status=verified&q=pdf&source_id=s1');
+  });
+
+  it('sends nothing when no filter is set', () => {
+    expect(buildFacetsQuery({})).toBe('');
+  });
+
+  it('reads the counts from the facets route', async () => {
+    fetchMock.mockResolvedValue(json(body));
+
+    const facets = await getFacets({ sourceId: 's1' });
+
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/facets?source_id=s1');
+    expect(facets.total).toBe(3);
+    expect(facets.status).toEqual(body.status);
+    expect(facets.sources[0].repo).toBe('acme/skills');
+    expect(facets.no_source).toBe(1);
+  });
+
+  it('survives a malformed body with safe empty values', async () => {
+    fetchMock.mockResolvedValue(json({ nonsense: true }));
+
+    expect(await getFacets({})).toEqual({ total: 0, status: [], sources: [], no_source: 0 });
+  });
+
+  it('turns a server refusal into a readable error', async () => {
+    fetchMock.mockResolvedValue(json({ detail: 'x' }, 403));
+
+    await expect(getFacets({})).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('lists the statuses in the order a skill moves through them', () => {
+    expect(STATUS_CHIP_ORDER).toEqual(['imported', 'needs_review', 'blocked', 'verified', 'installed']);
   });
 });

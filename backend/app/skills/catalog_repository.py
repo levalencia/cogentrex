@@ -115,6 +115,31 @@ class CatalogPage:
     offset: int
 
 
+_STATUS_NAMES = ("imported", "needs_review", "blocked", "verified", "installed")
+
+
+@dataclass(frozen=True, slots=True)
+class FacetValue:
+    value: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class SourceFacet:
+    id: str
+    repo: str
+    ref: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogFacets:
+    total: int
+    status: tuple[FacetValue, ...]
+    sources: tuple[SourceFacet, ...]
+    no_source: int
+
+
 @dataclass(frozen=True, slots=True)
 class StoredScan:
     id: str
@@ -223,6 +248,45 @@ def _ordering(sort: str) -> tuple:
 def _like(text: str) -> str:
     """Escape LIKE wildcards so a filter such as '%' is a literal, not 'everything'."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _conditions(
+    owner_id: str,
+    *,
+    status: str | None = None,
+    source_id: str | None = None,
+    q: str | None = None,
+    tag: str | None = None,
+    collection: str | None = None,
+) -> list:
+    """The WHERE clauses of a catalog query, shared by the list and by the facet counts."""
+    conditions = [SkillCatalogRow.owner_id == owner_id]
+    if status:
+        conditions.append(SkillCatalogRow.status == status)
+    if source_id == "none":
+        conditions.append(SkillCatalogRow.source_id.is_(None))
+    elif source_id:
+        conditions.append(SkillCatalogRow.source_id == source_id)
+    if q and q.strip():
+        pattern = f"%{_like(q.strip().lower())}%"
+        conditions.append(
+            or_(
+                func.lower(SkillCatalogRow.display_name).like(pattern, escape="\\"),
+                func.lower(SkillCatalogRow.description).like(pattern, escape="\\"),
+            )
+        )
+    for wanted, origin in ((tag, None), (collection, "collection")):
+        if not wanted:
+            continue
+        tag_match = and_(
+            SkillCatalogTagRow.owner_id == SkillCatalogRow.owner_id,
+            SkillCatalogTagRow.catalog_id == SkillCatalogRow.catalog_id,
+            SkillCatalogTagRow.tag == wanted,
+        )
+        if origin:
+            tag_match = and_(tag_match, SkillCatalogTagRow.origin == origin)
+        conditions.append(select(SkillCatalogTagRow.tag).where(tag_match).exists())
+    return conditions
 
 
 class CatalogRepository:
@@ -368,32 +432,9 @@ class CatalogRepository:
             raise CatalogError(f"limit must be between 1 and {MAX_PAGE}")
         if offset < 0:
             raise CatalogError("offset must not be negative")
-        conditions = [SkillCatalogRow.owner_id == owner_id]
-        if status:
-            conditions.append(SkillCatalogRow.status == status)
-        if source_id == "none":
-            conditions.append(SkillCatalogRow.source_id.is_(None))
-        elif source_id:
-            conditions.append(SkillCatalogRow.source_id == source_id)
-        if q and q.strip():
-            pattern = f"%{_like(q.strip().lower())}%"
-            conditions.append(
-                or_(
-                    func.lower(SkillCatalogRow.display_name).like(pattern, escape="\\"),
-                    func.lower(SkillCatalogRow.description).like(pattern, escape="\\"),
-                )
-            )
-        for wanted, origin in ((tag, None), (collection, "collection")):
-            if not wanted:
-                continue
-            tag_match = and_(
-                SkillCatalogTagRow.owner_id == SkillCatalogRow.owner_id,
-                SkillCatalogTagRow.catalog_id == SkillCatalogRow.catalog_id,
-                SkillCatalogTagRow.tag == wanted,
-            )
-            if origin:
-                tag_match = and_(tag_match, SkillCatalogTagRow.origin == origin)
-            conditions.append(select(SkillCatalogTagRow.tag).where(tag_match).exists())
+        conditions = _conditions(
+            owner_id, status=status, source_id=source_id, q=q, tag=tag, collection=collection
+        )
         async with self._sessions() as session:
             total = await session.scalar(
                 select(func.count()).select_from(SkillCatalogRow).where(*conditions)
@@ -460,6 +501,67 @@ class CatalogRepository:
                 )
             )
         return CatalogPage(tuple(items), int(total or 0), limit, offset)
+
+    async def facets(
+        self,
+        owner_id: str,
+        *,
+        status: str | None = None,
+        source_id: str | None = None,
+        q: str | None = None,
+        tag: str | None = None,
+        collection: str | None = None,
+    ) -> CatalogFacets:
+        """How many skills sit in each status and each source, for the filter chips.
+
+        Standard faceting: each facet is counted with every OTHER filter applied but not its own,
+        so choosing a status never makes the other status chips read 0.
+        """
+        base = {"q": q, "tag": tag, "collection": collection}
+        status_where = _conditions(owner_id, source_id=source_id, **base)
+        source_where = _conditions(owner_id, status=status, **base)
+        total_where = _conditions(owner_id, status=status, source_id=source_id, **base)
+        async with self._sessions() as session:
+            status_rows = (
+                await session.execute(
+                    select(SkillCatalogRow.status, func.count())
+                    .where(*status_where)
+                    .group_by(SkillCatalogRow.status)
+                )
+            ).all()
+            source_rows = (
+                await session.execute(
+                    select(SkillCatalogRow.source_id, func.count())
+                    .where(*source_where)
+                    .group_by(SkillCatalogRow.source_id)
+                )
+            ).all()
+            registered = (
+                await session.execute(
+                    select(SkillSourceRow.id, SkillSourceRow.repo, SkillSourceRow.ref).where(
+                        SkillSourceRow.owner_id == owner_id
+                    )
+                )
+            ).all()
+            total = await session.scalar(
+                select(func.count()).select_from(SkillCatalogRow).where(*total_where)
+            )
+        counts = {sid: int(n) for sid, n in source_rows}
+        order = {name: i for i, name in enumerate(_STATUS_NAMES)}
+        statuses = tuple(
+            FacetValue(value, int(n))
+            for value, n in sorted(status_rows, key=lambda r: order.get(r[0], 99))
+        )
+        sources = tuple(
+            SourceFacet(sid, repo, ref, counts.get(sid, 0))
+            for sid, repo, ref in sorted(registered, key=lambda r: (r[1].lower(), r[2]))
+        )
+        return CatalogFacets(
+            total=int(total or 0),
+            status=statuses,
+            sources=sources,
+            no_source=counts.get(None, 0),
+        )
 
     async def tag_counts(self, owner_id: str, *, limit: int = 100) -> list[tuple[str, int]]:
         async with self._sessions() as session:

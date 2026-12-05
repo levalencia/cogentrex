@@ -156,6 +156,39 @@ async def list_catalog(
     }
 
 
+@router.get("/facets")
+async def catalog_facets(
+    request: Request,
+    tag: str | None = Query(default=None, min_length=1, max_length=64),
+    collection: str | None = Query(default=None, min_length=1, max_length=64),
+    status: Status | None = None,
+    q: str | None = Query(default=None, max_length=500),
+    source_id: str | None = Query(default=None, min_length=1, max_length=64),
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Counts per status and per source for the filter chips. Never carries skill text."""
+    await _limit(request, user, "read")
+    try:
+        facets = await _catalog(request).facets(
+            user["user_id"],
+            status=status,
+            source_id=source_id,
+            q=q,
+            tag=tag,
+            collection=collection,
+        )
+    except CatalogError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return {
+        "total": facets.total,
+        "status": [{"value": f.value, "count": f.count} for f in facets.status],
+        "sources": [
+            {"id": f.id, "repo": f.repo, "ref": f.ref, "count": f.count} for f in facets.sources
+        ],
+        "no_source": facets.no_source,
+    }
+
+
 @router.get("/tags")
 async def list_tags(
     request: Request, user: dict[str, Any] = Depends(get_current_user)

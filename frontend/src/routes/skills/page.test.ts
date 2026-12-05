@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   acceptWarning: vi.fn(),
   promoteEntry: vi.fn(),
   runTrial: vi.fn(),
+  getFacets: vi.fn(),
 }));
 vi.mock('$lib/skills-admin', async (importOriginal) => {
   const real = await importOriginal<typeof import('$lib/skills-admin')>();
@@ -125,6 +126,7 @@ beforeEach(() => {
   api.listSources.mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
   api.getEntry.mockResolvedValue(detail());
   api.getRequirements.mockResolvedValue(readyReq);
+  api.getFacets.mockResolvedValue({ total: 5, status: [{ value: 'imported', count: 3 }, { value: 'verified', count: 1 }, { value: 'installed', count: 1 }], sources: [{ id: 's1', repo: 'acme/skills', ref: 'main', count: 4 }], no_source: 1 });
   vi.mocked(isAdmin).mockReturnValue(true);
   vi.mocked(goto).mockReset();
 });
@@ -902,5 +904,98 @@ describe('the playground (try a skill before enabling it)', () => {
     await fireEvent.click(await screen.findByTestId('skill-card'));
 
     await waitFor(() => expect(screen.queryByTestId('trial-with')).toBeNull());
+  });
+});
+
+
+describe('filter chips with counts', () => {
+  it('shows a chip per status with its count, and "All" with the total', async () => {
+    render(Page);
+
+    const all = await screen.findByTestId('chip-status-all');
+    expect(all.textContent).toContain('All');
+    expect(all.textContent).toContain('5');
+    expect(screen.getByTestId('chip-status-imported').textContent).toContain('Imported, not scanned');
+    expect(screen.getByTestId('chip-status-imported').textContent).toContain('3');
+    expect(screen.getByTestId('chip-status-verified').textContent).toContain('1');
+    expect(screen.queryByTestId('chip-status-blocked')).toBeNull(); // zero skills: no chip clutter
+  });
+
+  it('clicking a status chip filters the list by it and marks the chip as pressed', async () => {
+    render(Page);
+
+    const chip = await screen.findByTestId('chip-status-verified');
+    await fireEvent.click(chip);
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'verified' })));
+    expect(screen.getByTestId('chip-status-verified').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('chip-status-all').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('"All" clears the status filter', async () => {
+    render(Page);
+    await fireEvent.click(await screen.findByTestId('chip-status-verified'));
+
+    await fireEvent.click(screen.getByTestId('chip-status-all'));
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ status: '' })));
+  });
+
+  it('shows a chip per source with its count, plus the command line', async () => {
+    render(Page);
+
+    expect((await screen.findByTestId('chip-source-s1')).textContent).toContain('acme/skills');
+    expect(screen.getByTestId('chip-source-s1').textContent).toContain('4');
+    expect(screen.getByTestId('chip-source-none').textContent).toContain('Command line');
+    expect(screen.getByTestId('chip-source-none').textContent).toContain('1');
+  });
+
+  it('clicking a source chip filters by that source id', async () => {
+    render(Page);
+
+    await fireEvent.click(await screen.findByTestId('chip-source-s1'));
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: 's1' })));
+  });
+
+  it('clicking the active chip again turns the filter off', async () => {
+    render(Page);
+    await fireEvent.click(await screen.findByTestId('chip-source-s1'));
+
+    await fireEvent.click(screen.getByTestId('chip-source-s1'));
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: '' })));
+  });
+
+  it('reloads the counts whenever a filter changes, with that filter', async () => {
+    render(Page);
+    await fireEvent.click(await screen.findByTestId('chip-source-s1'));
+
+    await waitFor(() => expect(api.getFacets).toHaveBeenLastCalledWith(expect.objectContaining({ sourceId: 's1' })));
+  });
+
+  it('keeps the list usable when the counts cannot be loaded', async () => {
+    api.getFacets.mockRejectedValue(new Error('boom'));
+    render(Page);
+
+    expect(await screen.findByTestId('skill-card')).toBeTruthy();
+    expect(screen.queryByTestId('chip-status-all')).toBeNull();
+  });
+
+  it('the dropdowns still work and stay in step with the chips', async () => {
+    render(Page);
+    await fireEvent.click(await screen.findByTestId('chip-status-verified'));
+
+    expect((screen.getByTestId('skills-status') as HTMLSelectElement).value).toBe('verified');
+  });
+
+  it('refreshes the counts after a scan changes a status', async () => {
+    api.scanEntry.mockResolvedValue({ ...scan('pass'), status: 'verified' });
+    await open();
+    const before = api.getFacets.mock.calls.length;
+
+    await fireEvent.click(screen.getByTestId('scan-btn'));
+
+    await waitFor(() => expect(api.getFacets.mock.calls.length).toBeGreaterThan(before));
   });
 });

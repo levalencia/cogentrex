@@ -218,6 +218,44 @@ export async function listCatalog(filters: CatalogFilters): Promise<CatalogPage>
   };
 }
 
+export type FacetCounts = {
+  total: number;
+  status: { value: Status; count: number }[];
+  sources: { id: string; repo: string; ref: string; count: number }[];
+  no_source: number;
+};
+
+/** The order a skill moves through the statuses, which is the order of the chips. */
+export const STATUS_CHIP_ORDER: Status[] = ['imported', 'needs_review', 'blocked', 'verified', 'installed'];
+
+/** The same filters as the list, without paging or sort: counts are about the whole filtered set. */
+export function buildFacetsQuery(filters: CatalogFilters): string {
+  const params: string[] = [];
+  const add = (key: string, value: string | undefined) => {
+    const text = (value ?? '').trim();
+    if (text) params.push(`${key}=${encodeURIComponent(text.slice(0, key === 'q' ? MAX_Q : 64))}`);
+  };
+  add('tag', filters.tag);
+  add('collection', filters.collection);
+  add('status', filters.status || undefined);
+  add('q', filters.q);
+  add('source_id', filters.sourceId);
+  return params.join('&');
+}
+
+export async function getFacets(filters: CatalogFilters): Promise<FacetCounts> {
+  const query = buildFacetsQuery(filters);
+  const response = await authenticatedFetch(`${BASE}/facets${query ? `?${query}` : ''}`);
+  if (!response.ok) throw await failure(response, 'Could not load the filter counts');
+  const body = await response.json().catch(() => ({}));
+  return {
+    total: typeof body?.total === 'number' ? body.total : 0,
+    status: Array.isArray(body?.status) ? body.status : [],
+    sources: Array.isArray(body?.sources) ? body.sources : [],
+    no_source: typeof body?.no_source === 'number' ? body.no_source : 0,
+  };
+}
+
 export async function listTags(): Promise<TagCount[]> {
   const response = await authenticatedFetch(`${BASE}/tags`);
   if (!response.ok) throw await failure(response, 'Could not load tags');
