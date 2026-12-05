@@ -30,6 +30,7 @@ from app.skills.parser import parse_skill_markdown
 from app.skills.readiness import evaluate_requirements
 from app.skills.sources_repository import SourceError, SourcesRepository
 from app.skills.sync import SyncBusyError, SyncService
+from app.skills.trial import MAX_PROMPT_CHARS, SCOPE, TrialModelError, run_trial
 
 logger = _logger
 router = APIRouter(
@@ -290,6 +291,96 @@ async def promote_entry(
         "installed_revision_id": entry.installed_revision_id,
         "promoted_by": entry.promoted_by,
         "promotion_reason": entry.promotion_reason,
+    }
+
+
+# ---- skill playground: try a skill before enabling it --------------------------------------------
+
+
+class TrialBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+
+    @field_validator("prompt")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("a prompt must not be blank")
+        return value
+
+
+def _trial_refusal(status: str, latest: Any) -> tuple[str, str] | None:
+    """Why this entry may not be tried, or None. Mirrors the promotion rules."""
+    if status == "blocked":
+        return "blocked", "a dangerous skill cannot be tried"
+    if latest is None:
+        return "not_scanned", "scan the skill before trying it"
+    if latest.verdict == "warn" and not latest.accepted_by:
+        return "warning_not_accepted", "accept the warning first"
+    return None
+
+
+@router.post("/catalog/{catalog_id}/trial")
+async def trial_entry(
+    catalog_id: str,
+    body: TrialBody,
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Run one prompt twice (with the skill, without it) on the same model. Persists nothing."""
+    await _limit(request, user, "write")
+    repo = _catalog(request)
+    try:
+        entry = await repo.get(user["user_id"], catalog_id)
+    except CatalogError:
+        raise _not_found() from None
+    scans = await repo.scans(user["user_id"], catalog_id)
+    refusal = _trial_refusal(entry.status, scans[0] if scans else None)
+    if refusal is not None:
+        await _audit(request, user, "skill_trial", catalog_id, "refused")
+        raise HTTPException(status_code=409, detail={"code": refusal[0], "message": refusal[1]})
+    parsed = parse_skill_markdown(entry.skill_md.encode("utf-8"))
+    try:
+        result = await run_trial(
+            request.app.state.model_provider,
+            prompt=body.prompt,
+            instructions=parsed.instructions,
+        )
+    except TrialModelError:
+        await _audit(request, user, "skill_trial", catalog_id, "failure")
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "model_unavailable", "message": "the model did not answer"},
+        ) from None
+    await _audit(request, user, "skill_trial", catalog_id, "success")
+    logger.info(
+        "skill_trial",
+        owner=user["user_id"],
+        catalog_id=catalog_id,
+        content_hash=parsed.content_hash,
+        prompt_chars=len(body.prompt),
+    )
+
+    def side(item: Any) -> dict[str, Any]:
+        return {
+            "output": item.output,
+            "input_tokens": item.input_tokens,
+            "output_tokens": item.output_tokens,
+            "elapsed_ms": item.elapsed_ms,
+        }
+
+    return {
+        "skill": {
+            "catalog_id": entry.catalog_id,
+            "name": parsed.name,
+            "status": entry.status,
+            "content_hash": parsed.content_hash,
+            "instruction_bytes": len(parsed.instructions.encode("utf-8")),
+        },
+        "with_skill": side(result.with_skill),
+        "without_skill": side(result.without_skill),
+        "scope": SCOPE,
+        "persisted": False,
     }
 
 

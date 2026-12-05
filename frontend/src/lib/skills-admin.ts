@@ -308,6 +308,55 @@ export function provenanceLine(item: Pick<CatalogItem, 'declared_author' | 'decl
 }
 
 
+// ---- the playground: try a skill before enabling it ---------------------------------------------------------
+
+export const TRIAL_MAX_PROMPT = 4000;
+
+export const TRIAL_SCOPE_LABEL =
+  'One model turn with the skill\u2019s instructions, then the same prompt without them. ' +
+  'No tools and no reference files, and nothing was saved. It shows what the instructions do to an ' +
+  'answer; it does not prove the skill works inside the full agent loop.';
+
+export type TrialSide = { output: string; input_tokens: number; output_tokens: number; elapsed_ms: number };
+export type TrialResult = {
+  skill: { catalog_id: string; name: string; status: Status; content_hash: string; instruction_bytes: number };
+  with_skill: TrialSide;
+  without_skill: TrialSide;
+  scope: string;
+  persisted: boolean;
+};
+
+/**
+ * Whether to OFFER the playground. Same safety gate as installing, except an installed skill can
+ * still be tried. The server enforces the real rules.
+ */
+export function canTrial(
+  status: Status,
+  scans: { verdict: string; accepted_by: string | null }[],
+): boolean {
+  if (status === 'blocked') return false;
+  const latest = scans[0];
+  if (!latest) return false;
+  if (latest.verdict === 'dangerous') return false;
+  if (latest.verdict === 'warn') return Boolean(latest.accepted_by);
+  return latest.verdict === 'pass';
+}
+
+export async function runTrial(catalogId: string, prompt: string): Promise<TrialResult> {
+  if (!prompt.trim()) throw new SkillsAdminError('Type a prompt to try.', 422);
+  if (prompt.length > TRIAL_MAX_PROMPT) {
+    throw new SkillsAdminError(`A prompt can be at most ${TRIAL_MAX_PROMPT} characters.`, 422);
+  }
+  const response = await authenticatedFetch(`${BASE}/catalog/${encode(catalogId)}/trial`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt }),
+  });
+  if (!response.ok) throw await failure(response, 'Could not run the trial');
+  return (await response.json()) as TrialResult;
+}
+
+
 // ---- registered GitHub sources -----------------------------------------------------------------------------
 
 export type SyncStatus = 'never' | 'ok' | 'failed';

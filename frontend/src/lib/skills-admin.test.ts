@@ -17,6 +17,9 @@ import {
   syncSource,
   type Source,
   canPromote,
+  canTrial,
+  runTrial,
+  TRIAL_SCOPE_LABEL,
   getEntry,
   getRequirements,
   listCatalog,
@@ -489,5 +492,73 @@ describe('relativeTime', () => {
 
   it('never says a time in the future', () => {
     expect(relativeTime('2026-12-04T12:00:00Z', now)).toBe('just now');
+  });
+});
+
+
+describe('canTrial (mirrors the server rules; the server still decides)', () => {
+  it('is false for an entry that was never scanned', () => {
+    expect(canTrial('imported', [])).toBe(false);
+  });
+  it('is true for a verified entry', () => {
+    expect(canTrial('verified', [{ verdict: 'pass', accepted_by: null }])).toBe(true);
+  });
+  it('is TRUE for an installed entry (unlike install, trying is still useful)', () => {
+    expect(canTrial('installed', [{ verdict: 'pass', accepted_by: null }])).toBe(true);
+  });
+  it('is false for a blocked entry, whatever else is true', () => {
+    expect(canTrial('blocked', [{ verdict: 'pass', accepted_by: 'x' }])).toBe(false);
+  });
+  it('is false for a warning nobody accepted and true once accepted', () => {
+    expect(canTrial('needs_review', [{ verdict: 'warn', accepted_by: null }])).toBe(false);
+    expect(canTrial('needs_review', [{ verdict: 'warn', accepted_by: 'root' }])).toBe(true);
+  });
+  it('is false when the newest scan is dangerous', () => {
+    expect(canTrial('verified', [{ verdict: 'dangerous', accepted_by: null }])).toBe(false);
+  });
+});
+
+describe('runTrial', () => {
+  const ok = {
+    skill: { catalog_id: 'c1', name: 'pdf-tools', status: 'verified', content_hash: 'h'.repeat(64), instruction_bytes: 40 },
+    with_skill: { output: 'A', input_tokens: 10, output_tokens: 3, elapsed_ms: 5 },
+    without_skill: { output: 'B', input_tokens: 4, output_tokens: 3, elapsed_ms: 4 },
+    scope: 'single_turn_no_tools_no_references',
+    persisted: false,
+  };
+
+  it('posts only the prompt to the trial route', async () => {
+    fetchMock.mockResolvedValue(json(ok));
+
+    const result = await runTrial('c1', 'Summarise this.');
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/catalog/c1/trial');
+    expect((init as RequestInit).method).toBe('POST');
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ prompt: 'Summarise this.' });
+    expect(result.with_skill.output).toBe('A');
+  });
+
+  it('refuses a blank prompt without calling the server', async () => {
+    await expect(runTrial('c1', '   ')).rejects.toThrow(/prompt/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a prompt over 4000 characters without calling the server', async () => {
+    await expect(runTrial('c1', 'x'.repeat(4001))).rejects.toThrow(/4000/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('turns a refusal into a readable error carrying the status', async () => {
+    fetchMock.mockResolvedValue(
+      json({ detail: { code: 'not_scanned', message: 'scan the skill before trying it' } }, 409),
+    );
+
+    await expect(runTrial('c1', 'hi')).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('says plainly what a trial does not cover', () => {
+    expect(TRIAL_SCOPE_LABEL).toMatch(/one model turn/i);
+    expect(TRIAL_SCOPE_LABEL).toMatch(/no tools/i);
   });
 });

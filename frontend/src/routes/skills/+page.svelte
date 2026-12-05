@@ -12,7 +12,10 @@
     SkillsAdminError,
     acceptWarning,
     addSource,
+    TRIAL_MAX_PROMPT,
+    TRIAL_SCOPE_LABEL,
     canPromote,
+    canTrial,
     deleteSource,
     describeSync,
     getEntry,
@@ -23,6 +26,7 @@
     listTags,
     promoteEntry,
     provenanceLine,
+    runTrial,
     scanEntry,
     syncSource,
     type CatalogItem,
@@ -32,8 +36,9 @@
     type Source,
     type Status,
     type TagCount,
+    type TrialResult,
   } from '$lib/skills-admin';
-  import { AlertTriangle, CheckCircle2, GitBranch, Library, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-svelte';
+  import { AlertTriangle, CheckCircle2, FlaskConical, GitBranch, Library, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-svelte';
 
   const PAGE_SIZE = 24;
   const STATUSES: Status[] = ['imported', 'needs_review', 'blocked', 'verified', 'installed'];
@@ -76,6 +81,12 @@
   let reason = $state('');
   let showBody = $state(false);
 
+  // The playground: one prompt, answered with and without the skill. Never persisted.
+  let trialPrompt = $state('');
+  let trialBusy = $state(false);
+  let trialResult = $state<TrialResult | null>(null);
+  let trialError = $state('');
+
   const repoOk = $derived(isValidRepo(newRepo));
   const repoHelp = $derived(
     newRepo.trim() && !repoOk ? 'Use the form owner/name, for example levalencia/agent-god-mode.' : '',
@@ -84,6 +95,7 @@
   const pageNumber = $derived(Math.floor(offset / PAGE_SIZE) + 1);
   const promotable = $derived(detail ? canPromote(detail.status, detail.scans) : false);
   const newestScan = $derived(detail?.scans[0] ?? null);
+  const trialable = $derived(detail ? canTrial(detail.status, detail.scans) : false);
   const needsAcceptance = $derived(
     Boolean(newestScan && newestScan.verdict === 'warn' && !newestScan.accepted_by),
   );
@@ -216,6 +228,9 @@
       notice = '';
       reason = '';
       showBody = false;
+      trialResult = null;
+      trialError = '';
+      trialPrompt = '';
     }
     try {
       detail = await getEntry(id);
@@ -249,6 +264,20 @@
   function pick(next: string) {
     tag = tag === next ? '' : next;
     applyFilters();
+  }
+
+  async function doTrial() {
+    if (!selectedId || trialBusy || !trialPrompt.trim()) return;
+    trialBusy = true;
+    trialError = '';
+    trialResult = null;
+    try {
+      trialResult = await runTrial(selectedId, trialPrompt);
+    } catch (e) {
+      trialError = e instanceof Error ? e.message : 'Could not run the trial';
+    } finally {
+      trialBusy = false;
+    }
   }
 
   async function run(action: () => Promise<string>) {
@@ -614,6 +643,39 @@
           {/if}
         {/if}
 
+        {#if trialable}
+          <section class="trial" aria-label="Try this skill" data-testid="trial-panel">
+            <h3><FlaskConical size={14} /> Try it before you enable it</h3>
+            <p class="meta">Runs one prompt twice on the same model: with this skill, then without it. It does not enable the skill anywhere.</p>
+            <label class="reason">
+              Prompt
+              <textarea rows="3" maxlength={TRIAL_MAX_PROMPT} bind:value={trialPrompt} data-testid="trial-prompt" placeholder="Ask something this skill should help with"></textarea>
+            </label>
+            <div class="actions">
+              <button class="primary" onclick={doTrial} disabled={trialBusy || !trialPrompt.trim()} data-testid="trial-run">
+                {trialBusy ? 'Running both…' : 'Run with and without'}
+              </button>
+            </div>
+            {#if trialError}<p class="notice bad" role="alert" data-testid="trial-error">{trialError}</p>{/if}
+            {#if trialResult}
+              <div class="trial-grid">
+                <div class="trial-col" data-testid="trial-with">
+                  <h4>With the skill</h4>
+                  <p class="meta">{trialResult.with_skill.input_tokens} in · {trialResult.with_skill.output_tokens} out · {trialResult.with_skill.elapsed_ms} ms</p>
+                  <pre class="body">{trialResult.with_skill.output}</pre>
+                </div>
+                <div class="trial-col" data-testid="trial-without">
+                  <h4>Without it</h4>
+                  <p class="meta">{trialResult.without_skill.input_tokens} in · {trialResult.without_skill.output_tokens} out · {trialResult.without_skill.elapsed_ms} ms</p>
+                  <pre class="body">{trialResult.without_skill.output}</pre>
+                </div>
+              </div>
+              <p class="meta" data-testid="trial-hash">Revision {trialResult.skill.content_hash.slice(0, 12)} · instructions {trialResult.skill.instruction_bytes} bytes</p>
+              <p class="meta" data-testid="trial-scope">{TRIAL_SCOPE_LABEL}</p>
+            {/if}
+          </section>
+        {/if}
+
         <button class="link" onclick={() => (showBody = !showBody)} aria-expanded={showBody}>
           {showBody ? 'Hide' : 'Read'} the skill text
         </button>
@@ -693,6 +755,12 @@
   .verdict { display: flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.85rem; }
   .v-pass { color: var(--success); } .v-warn { color: var(--warning); } .v-dangerous { color: var(--error); }
   .verdict small { font-weight: 400; color: var(--text-muted, #7f8b9b); }
+  .trial { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 0.2rem; }
+  .trial-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 0.6rem; }
+  .trial-col { min-width: 0; }
+  .trial-col h4 { font-size: 0.75rem; margin: 0 0 0.2rem; color: var(--accent); }
+  .trial-col .body { max-height: 14rem; }
+  @media (max-width: 40rem) { .trial-grid { grid-template-columns: 1fr; } }
   .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
   .reason { font-size: 0.75rem; color: var(--text-secondary, #aab4c3); display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.6rem; }
   button.primary { background: var(--accent); color: #12161c; border: 0; border-radius: 0.5rem; padding: 0.4rem 0.9rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; }

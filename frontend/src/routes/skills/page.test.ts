@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   scanEntry: vi.fn(),
   acceptWarning: vi.fn(),
   promoteEntry: vi.fn(),
+  runTrial: vi.fn(),
 }));
 vi.mock('$lib/skills-admin', async (importOriginal) => {
   const real = await importOriginal<typeof import('$lib/skills-admin')>();
@@ -775,5 +776,131 @@ describe('inline actions on a card', () => {
     await fireEvent.click(within(card).getByRole('button', { name: /verify/i }));
 
     expect((await screen.findByTestId('card-error')).textContent).toContain('500');
+  });
+});
+
+
+describe('the playground (try a skill before enabling it)', () => {
+  const trialResult = {
+    skill: { catalog_id: 'c1', name: 'pdf-tools', status: 'verified', content_hash: 'd'.repeat(64), instruction_bytes: 2048 },
+    with_skill: { output: 'THREE BULLETS', input_tokens: 120, output_tokens: 20, elapsed_ms: 900 },
+    without_skill: { output: 'A LONG PARAGRAPH', input_tokens: 30, output_tokens: 80, elapsed_ms: 700 },
+    scope: 'single_turn_no_tools_no_references',
+    persisted: false,
+  };
+
+  it('is not offered for a skill that was never scanned', async () => {
+    await open();
+
+    expect(screen.queryByTestId('trial-panel')).toBeNull();
+  });
+
+  it('is not offered for a dangerous skill', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'blocked', scans: [scan('dangerous')] }));
+    await open();
+
+    expect(screen.queryByTestId('trial-panel')).toBeNull();
+  });
+
+  it('is offered for a verified skill, even before it is installed', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    await open();
+
+    expect(screen.getByTestId('trial-panel')).toBeTruthy();
+  });
+
+  it('is offered for an installed skill too', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'installed', scans: [scan('pass')], promoted_by: 'root' }));
+    await open();
+
+    expect(screen.getByTestId('trial-panel')).toBeTruthy();
+  });
+
+  it('cannot run with an empty prompt', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    await open();
+
+    expect((screen.getByTestId('trial-run') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('runs the prompt and shows both answers side by side with their numbers', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    api.runTrial.mockResolvedValue(trialResult);
+    await open();
+
+    await fireEvent.input(screen.getByTestId('trial-prompt'), { target: { value: 'Summarise this PDF.' } });
+    await fireEvent.click(screen.getByTestId('trial-run'));
+
+    await waitFor(() => expect(api.runTrial).toHaveBeenCalledWith('c1', 'Summarise this PDF.'));
+    const withSkill = await screen.findByTestId('trial-with');
+    const without = screen.getByTestId('trial-without');
+    expect(withSkill.textContent).toContain('THREE BULLETS');
+    expect(withSkill.textContent).toContain('120');
+    expect(without.textContent).toContain('A LONG PARAGRAPH');
+    expect(without.textContent).toContain('80');
+  });
+
+  it('states what the trial does NOT cover, and that nothing was saved', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    api.runTrial.mockResolvedValue(trialResult);
+    await open();
+
+    await fireEvent.input(screen.getByTestId('trial-prompt'), { target: { value: 'hi' } });
+    await fireEvent.click(screen.getByTestId('trial-run'));
+
+    const scope = await screen.findByTestId('trial-scope');
+    expect(scope.textContent).toMatch(/one model turn/i);
+    expect(scope.textContent).toMatch(/no tools/i);
+    expect(scope.textContent).toMatch(/nothing was saved|not saved/i);
+  });
+
+  it('identifies the revision by its hash, because names collide', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    api.runTrial.mockResolvedValue(trialResult);
+    await open();
+
+    await fireEvent.input(screen.getByTestId('trial-prompt'), { target: { value: 'hi' } });
+    await fireEvent.click(screen.getByTestId('trial-run'));
+
+    expect((await screen.findByTestId('trial-hash')).textContent).toContain('d'.repeat(12));
+  });
+
+  it('shows the server reason when the trial is refused', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    api.runTrial.mockRejectedValue(new Error('scan the skill before trying it'));
+    await open();
+
+    await fireEvent.input(screen.getByTestId('trial-prompt'), { target: { value: 'hi' } });
+    await fireEvent.click(screen.getByTestId('trial-run'));
+
+    expect((await screen.findByTestId('trial-error')).textContent).toContain('scan the skill');
+  });
+
+  it('prevents a double click from sending two requests', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    let release: (v: unknown) => void = () => {};
+    api.runTrial.mockReturnValue(new Promise((r) => (release = r)));
+    await open();
+    await fireEvent.input(screen.getByTestId('trial-prompt'), { target: { value: 'hi' } });
+
+    await fireEvent.click(screen.getByTestId('trial-run'));
+    await fireEvent.click(screen.getByTestId('trial-run'));
+    release(trialResult);
+
+    await waitFor(() => expect(api.runTrial).toHaveBeenCalledTimes(1));
+  });
+
+  it('clears the previous answer when another skill is opened', async () => {
+    api.getEntry.mockResolvedValue(detail({ status: 'verified', scans: [scan('pass')] }));
+    api.runTrial.mockResolvedValue(trialResult);
+    await open();
+    await fireEvent.input(screen.getByTestId('trial-prompt'), { target: { value: 'hi' } });
+    await fireEvent.click(screen.getByTestId('trial-run'));
+    await screen.findByTestId('trial-with');
+
+    api.getEntry.mockResolvedValue(detail({ catalog_id: 'c2', display_name: 'other', status: 'verified', scans: [scan('pass')] }));
+    await fireEvent.click(await screen.findByTestId('skill-card'));
+
+    await waitFor(() => expect(screen.queryByTestId('trial-with')).toBeNull());
   });
 });
