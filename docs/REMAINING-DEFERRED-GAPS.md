@@ -1,6 +1,6 @@
 # Remaining Deferred Gaps
 
-**Current boundary:** Alembic head `20260930_30`. GitHub Actions is authoritative
+**Current boundary:** Alembic head `20260930_33`. GitHub Actions is authoritative
 for exact-revision CI/CD status. Azure development deployment is observed; production and Kubernetes remain deferred.
 
 Cogentrex is a local-first Agent Reliability Workbench with a verified public Azure development environment. The omissions below are deliberate product and evidence boundaries, not hidden implementation promises. `Deferred` means outside the current capstone scope with no delivery date. A nearby file, manifest, test double, or development observation does not establish production readiness.

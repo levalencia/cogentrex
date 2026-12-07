@@ -12,6 +12,20 @@ from app.security.policy import RiskClass
 from app.skills.discovery import DiscoveryRequest, SkillDiscoveryService
 from app.tools.registry import SecureToolRegistry
 
+MAX_ADVERTISED_REFERENCES = 20
+
+
+def _reference_listing(paths: Sequence[str]) -> dict[str, Any]:
+    """The reference paths a model may pass to load_skill_reference, bounded.
+
+    Advertising the exact paths up front means the model does not have to guess them. A skill with
+    more than the cap lists the first ones and says how many were left out.
+    """
+    listing: dict[str, Any] = {"references": list(paths[:MAX_ADVERTISED_REFERENCES])}
+    if len(paths) > MAX_ADVERTISED_REFERENCES:
+        listing["references_more"] = len(paths) - MAX_ADVERTISED_REFERENCES
+    return listing
+
 
 class GovernedSkillDiscoveryTools:
     def __init__(
@@ -24,8 +38,13 @@ class GovernedSkillDiscoveryTools:
         context_budget: int = 16_384,
         mcp_metadata: Sequence[MCPRuntimeToolMetadata] = (),
         disabled_ids: frozenset[str] = frozenset(),
+        search: Any = None,
     ) -> None:
         self._service = service
+        # Optional vector search (a SkillSearchService). When present, the model's own search ranks
+        # exactly like the automatic selection at the start of a run; when absent or failing the
+        # search is lexical only, as before.
+        self._search = search
         self._owner_id = owner_id
         self._project_id = project_id
         self._decisions = dict(permission_decisions)
@@ -34,7 +53,20 @@ class GovernedSkillDiscoveryTools:
         self._disabled_ids = frozenset(disabled_ids)
         self._selected: set[str] = set()
 
+    async def _similarities(self, intent: str, explicit_id: str) -> dict[str, float]:
+        """Cosine similarity per skill for the intent; empty when vectors are not available."""
+        if self._search is None or explicit_id or not intent.strip():
+            return {}
+        try:
+            similarities, _ = await self._search.similarities(
+                owner_id=self._owner_id, project_id=self._project_id, query=intent
+            )
+        except Exception:  # an embedding outage must never break the model's own search
+            return {}
+        return dict(similarities)
+
     async def discover_capabilities(self, intent: str, explicit_id: str = "") -> dict[str, Any]:
+        similarities = await self._similarities(intent, explicit_id)
         result = await self._service.discover(
             DiscoveryRequest(
                 owner_id=self._owner_id,
@@ -44,9 +76,14 @@ class GovernedSkillDiscoveryTools:
                 permission_decisions=self._decisions,
                 context_budget=self._budget,
                 disabled_ids=self._disabled_ids,
+                similarities=similarities,
             )
         )
-        self._selected = {item.revision_id for item in result.selected}
+        # Accumulate, never replace. The model may search more than once in a run (even twice in one
+        # iteration); a later search must not cancel a skill an earlier one found. Remembering does
+        # not widen access: these are skills this same discovery already returned for this owner,
+        # project and permissions, and load_reference re-checks visibility on every load.
+        self._selected |= {item.revision_id for item in result.selected}
         intent_words = set(re.findall(r"[a-z0-9]+", intent.casefold()))
         mcp = []
         for item in self._mcp_metadata:
@@ -78,6 +115,7 @@ class GovernedSkillDiscoveryTools:
                     capability_id=item.capability_id,
                     revision_id=item.revision_id,
                     reasons=item.reasons,
+                    **_reference_listing(item.reference_paths),
                 )
                 for item in result.selected
             ]
@@ -107,7 +145,16 @@ class GovernedSkillDiscoveryTools:
 
     async def load_skill_reference(self, revision_id: str, path: str) -> dict[str, Any]:
         if revision_id not in self._selected:
-            raise PermissionError("reference requires a skill selected in the current scope")
+            if self._selected:
+                known = ", ".join(sorted(self._selected)[:10])
+                hint = f" Skills found so far in this run (load references from these): {known}."
+            else:
+                hint = " No skill has been found yet in this run."
+            raise PermissionError(
+                "reference requires a skill found by discover_capabilities in this run."
+                f"{hint} Call discover_capabilities first to find the skill, then use the"
+                " revision_id it returns."
+            )
         item = await self._service.load_reference(
             owner_id=self._owner_id,
             project_id=self._project_id,

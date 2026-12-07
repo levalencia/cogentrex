@@ -47,11 +47,11 @@ provides the validated, machine-readable baseline for capstone gap status and ev
 
 Legend: **Yes**, **Partial**, **No**, **N/A**.
 
-## Skill selection, projects and vector search (current Alembic head)
+## Skill selection, projects and vector search
 
-The current Alembic head is `20260930_30`. Revision `20260930_29` adds `pinned` to
-`project_skill_pins` and `project_skill_bindings`; revision `20260930_30` adds `skill_embeddings`
-(one vector per skill revision per embedding model, with the hash of the embedded text).
+Revision `20260930_29` adds `pinned` to `project_skill_pins` and `project_skill_bindings`; revision
+`20260930_30` adds `skill_embeddings` (one vector per skill revision per embedding model, with the hash
+of the embedded text).
 
 What changed, and why:
 
@@ -88,7 +88,7 @@ What is verified, and what is not:
 
 ## Runtime settings (current Alembic head)
 
-`20260930_28` is the last runtime-settings revision; the current Alembic head is `20260930_30` (see the next section). Revision `20260929_26` adds the durable
+`20260930_28` is the last runtime-settings revision; the current Alembic head is `20260930_31` (see the last section). Revision `20260929_26` adds the durable
 `runtime_settings` table behind the admin-editable limits (`GET`/`PUT /api/admin/runtime-settings`);
 `20260930_27` widens the per-call output-token range from 256..32000 to 256..128000; and
 `20260930_28` gives each setting its own database-enforced range, adding `max_response_chars`
@@ -166,6 +166,78 @@ Two direct observations were recorded for the pre-merge candidate and remain val
 
 These observations do not establish public deployment, broad skill-selection
 quality, arbitrary repository trust, or external production readiness.
+
+## Skills management: import, scan, requirements and install (current Alembic head)
+
+The current Alembic head is `20260930_33`. Revision `20260930_31` adds four tables: `skill_catalog` (imported skills with
+provenance, status and the translated SKILL.md), `skill_catalog_tags` (tags with their origin, indexed for
+filtering), `skill_scans` (one row per scan) and `skill_bench_runs` (bench evidence; **no code writes to it
+yet**, see "Not built").
+
+Revision `20260930_32` adds `skill_sources` (a registered GitHub repository plus a ref) and a nullable,
+owner-scoped `skill_catalog.source_id`. The database refuses any host but `github.com`, a repository that is not
+`owner/name`, a sync recorded as `ok` without a commit and a time, and deleting a source that entries still point at.
+Deleting a source is done by the repository, which clears the link first: a composite `SET NULL` would also null
+`owner_id`, and the column-list form exists only on Postgres 15+.
+
+Revision `20260930_33` adds `skill_catalog_embeddings`: one vector per catalog entry per embedding model, keyed
+by owner, entry and model, with the hash of the embedded text and a cascade delete with the entry. It is purely
+additive. It exists because `skill_embeddings` belongs to installed revisions, and an imported catalog of thousands
+of entries must be searchable by meaning without installing any of them. Nothing is embedded until an administrator
+calls `POST /api/skills-admin/catalog/index`, in bounded batches; `GET /api/skills-admin/catalog/index` reports the
+pending count and an upper-bound token estimate without calling a provider. With a mock provider the index refuses
+to run and `mode=semantic` falls back to word search and says so (`fallback_reason`).
+
+### What exists
+
+| Piece | Where | What it guarantees |
+| --- | --- | --- |
+| Safety scanner | `backend/app/skills/importer/scanner.py` | Pattern checks with a verdict (pass / warn / dangerous), excerpts redacted, bounded. **A check for known risky patterns, not a guarantee.** |
+| Importer | `backend/app/skills/importer/normalize.py` | Body byte-for-byte unchanged; unknown header fields kept as inert data; provenance certain, author/licence only when declared; a file that cannot be imported is skipped WITH A REASON. |
+| Catalog repository | `backend/app/skills/catalog_repository.py` | Owner-scoped; same source twice changes nothing; dangerous is final; promotion goes through the existing install path as `allowlisted`, never `verified`; a name already installed from another entry is refused. |
+| Requirements | `backend/app/skills/readiness.py`, `facts.py` | Per-project, from live facts, never cached. A skill describes what it needs and never grants a tool. |
+| API | `backend/app/routes/skills_admin.py` (`/api/skills-admin`) | Administrators only on every route; list never carries a skill body; state changes are audited without skill text. Sources: list, register, get, sync, delete (the body is a repo and a ref, never a host). Catalog: source filter and a validated sort. |
+| Enable gate | `backend/app/routes/skills.py` (`_require_ready`) | An installed catalog skill whose needs are not met cannot be ENABLED in that project (409). Disabling is never blocked; bundled skills are unaffected. |
+| GitHub fetch | `backend/app/skills/github_fetch.py` | The only catalog code that makes outbound requests: `api.github.com` and `codeload.github.com` only, no redirects, a ref resolved to a 40-hex commit first, byte/file/ratio caps while streaming, in-memory text-only unpacking, links and escaping paths skipped, no credential sent. **Tested against a mock network; no real archive has been downloaded yet.** |
+| Sources and sync | `backend/app/skills/sources_repository.py`, `sync.py` | Register a repo and ref (idempotent, owner-scoped, max 50); sync resolves, fetches by commit, plans and adds entries as `imported`. Idempotent, one sync per source at a time, a failure records a short code and keeps the last good sync. Never scans, installs or promotes. |
+| CLI | `backend/app/cli/import_skills.py` | The only way skills enter the catalog. Dry-run by default; `--apply` needs `--owner-email`; the source must be a clean git checkout. |
+| Page | `frontend/src/routes/skills/+page.svelte` | Admin-only `/skills` ("Skill intake"): sources panel (add, sync, show skills, remove with confirmation), catalog with source and sort filters, a source line and an inline Verify on each card, detail, per-project requirements, scan, accept, install. |
+
+What is enforced by the DATABASE, not by application code:
+
+- a `dangerous` scan can never carry an acceptance (CHECK constraint); an acceptance needs a person, a
+  reason and a time, or none of them;
+- `installed` requires a linked revision, and that link is owner-scoped like every other skill foreign key;
+- status, provenance quality, tag origin and bench kind are closed sets; a commit is exactly 40 characters;
+- bench runs record whether they were `mock`, and the column is mandatory.
+
+### Evidence
+
+- **Corpus:** 100 real skills from agent-god-mode and mattpocock/skills, pinned by commit and sha256
+  (`backend/tests/fixtures/skill_corpus/manifest.json`). The skill text is not stored in the repository; the
+  tests skip when the pinned checkouts are absent. 0 are wrongly called dangerous; 20 with no front matter and
+  20 with broken YAML are skipped with the right reason; the other 60 import and parse.
+- **Real dry run** of the CLI on agent-god-mode @ `fa638b9` (a clean clone: the working checkout has one
+  edited file, which the CLI correctly refuses): 2,642 files considered, 2,586 importable, 56 skipped
+  (34 `no_frontmatter`, 22 `invalid_yaml`), 235 names shared by several files, so only one of each can be
+  installed.
+- **Tests (backend, skills management):** scanner 84, importer 79, migrations 57 + 45, catalog repository 82, readiness 61, catalog API 76, sources API 65, sources repository 33, sync 22, GitHub fetch 102, planner 21, CLI 40, create-form scan 20, registry-drift 2. **Frontend:** client 85, page 59, create form 10 (vitest); 23 browser specs for the intake page in real Chromium; all 109 browser specs pass. **Full backend suite: 3,709 passed, 12 skipped, exit 0.**
+- **Mutation checks** (a copy of the code is changed on purpose and the tests must fail): scanner 12/12,
+  importer 22/22, repository 22/22, readiness 24/24. API and CLI: see the commit message and the run log.
+- **Bugs found by testing, not by reading:** a promoted skill with an existing name would have silently
+  become "revision 2" of an unrelated skill; an empty tool set was read as "unset"; structlog's
+  `cache_logger_on_first_use` hid events from tests (logging now resolves at call time); and, by looking at
+  screenshots, the sidebar entry was missing and the action feedback rendered below the fold.
+
+### Not built, not verified
+
+- **Trial mode** (running a skill in a chat without installing it) and the **test bench** (with/without
+  comparison, trigger test, scorecard) are **not built**. `skill_bench_runs` exists but nothing writes to it.
+- **Not verified:** migration 32 on PostgreSQL (SQLite only so far, no throwaway-Postgres preflight yet); a real download and unpack of a real repository (every fetch test uses a mock transport; the only real network call made was one anonymous commit lookup, to confirm the API's response format); the sources and sync code is not deployed to the local stack; migration 31 WAS verified in a throwaway Postgres container and is live; scanner recall against real attacks (the
+  corpus has no malicious skill, so the dangerous path is proven with synthetic attacks only); the quality of
+  any imported skill with a live model; nothing has run against the deployed environment.
+- **No skill has been imported into any real database.** The CLI has only done a dry run.
+- Installing a skill does not enable it anywhere; enabling is a separate per-project step.
 
 ## Quality gates
 

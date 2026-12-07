@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import type { Conversation } from '$lib/types';
   import { authenticatedFetch, getUser, refreshCurrentUser } from '$lib/auth';
-  import { LayoutDashboard, FileText, ShieldCheck, Brain, Settings, MessageSquarePlus, X, Network } from 'lucide-svelte';
+  import { LayoutDashboard, FileText, ShieldCheck, Brain, Settings, MessageSquarePlus, X, Network, Library } from 'lucide-svelte';
   let { activeId = '', onSelect = (_id: string) => {}, onNew = () => {}, onClose = () => {} }: { activeId?: string; onSelect?: (id: string) => void; onNew?: () => void; onClose?: () => void } = $props();
   let conversations: Conversation[] = $state([]);
   let loading = $state(true); let error = $state('');
@@ -13,7 +13,8 @@
     { href: '/eval', label: 'Eval', icon: ShieldCheck },
     { href: '/memory', label: 'Memory', icon: Brain },
     { href: '/learn', label: 'Visual learning', icon: Network },
-    { href: '/settings', label: 'Skills & Integrations', icon: Settings },
+    { href: '/settings', label: 'Project settings', icon: Settings },
+    { href: '/skills', label: 'Skill intake', icon: Library, adminOnly: true },
   ];
   let visibleDestinations = $derived(destinations.filter((item) => !item.adminOnly || user?.is_admin));
   onMount(async () => { user = await refreshCurrentUser(); });

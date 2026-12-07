@@ -81,8 +81,11 @@ def test_the_chain_is_linear_with_the_new_head(tmp_path: Path, monkeypatch) -> N
     monkeypatch.delenv("COGENTREX_DATABASE_URL", raising=False)
     script = ScriptDirectory.from_config(_config(tmp_path / "x.db"))
 
-    assert script.get_heads() == [NEW]
+    heads = script.get_heads()
+    assert len(heads) == 1  # linear: exactly one head, whatever it is today
     assert script.get_revision(NEW).down_revision == PREVIOUS
+    ancestry = {r.revision for r in script.walk_revisions(base="base", head=heads[0])}
+    assert NEW in ancestry  # revision 30 is still part of the chain that ends at the head
 
 
 def test_revision_29_has_no_embeddings_table(tmp_path: Path, monkeypatch) -> None:

@@ -69,6 +69,7 @@ from app.routes.sandbox import router as sandbox_router
 from app.routes.security_demo import router as security_router
 from app.routes.shares import router as shares_router
 from app.routes.skills import router as skills_router
+from app.routes.skills_admin import router as skills_admin_router
 from app.routes.stream import router as stream_router
 from app.routes.tasks import router as tasks_router
 from app.runtime.factory import budget_model_provider
@@ -99,11 +100,16 @@ from app.services.task_queue import ClaimedJob, DurableJobQueue
 from app.skills.bootstrap import BundledSkillBootstrap
 from app.skills.bundled import bundled_skills
 from app.skills.catalog import create_skill_catalog_provider
+from app.skills.catalog_repository import CatalogRepository
+from app.skills.catalog_vectors import CatalogVectorIndex
 from app.skills.context import EffectiveContextEnrichmentService
 from app.skills.discovery import SkillDiscoveryService
+from app.skills.github_fetch import GitHubFetcher
 from app.skills.installer import HttpSkillFetcher, SkillInstallationService, SkillSourcePolicy
 from app.skills.persistence import ProjectInstructionRepository, SkillRepository
 from app.skills.search import SkillSearchService
+from app.skills.sources_repository import SourcesRepository
+from app.skills.sync import SyncService
 from app.tools.sandbox import SandboxExecutor
 from app.tools.sandbox_client import SandboxClientConfig, SandboxRunnerClient
 from app.workers.jobs import JobWorker, PermanentJobError, echo_handler
@@ -178,6 +184,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.conversations = repository
     app.state.mcp_repository = MCPRepository(repository.session_factory)
     app.state.skill_repository = SkillRepository(repository.session_factory)
+    app.state.skill_catalog = CatalogRepository(
+        repository.session_factory, app.state.skill_repository
+    )
+    app.state.skill_sources = SourcesRepository(repository.session_factory)
+    app.state.skill_sync = SyncService(
+        app.state.skill_sources, app.state.skill_catalog, GitHubFetcher()
+    )
     app.state.project_repository = ProjectRepository(repository.session_factory)
     app.state.instruction_repository = ProjectInstructionRepository(repository.session_factory)
     await BundledSkillBootstrap(app.state.skill_repository).install()
@@ -218,6 +231,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.runtime_settings = RuntimeSettingsRepository(repository.session_factory)
     app.state.skill_search = SkillSearchService(
         app.state.skill_repository, repository.session_factory, app.state.embedding_service
+    )
+    app.state.catalog_vectors = CatalogVectorIndex(
+        repository.session_factory, app.state.embedding_service
     )
     app.state.request_context_preparer = RequestContextPreparationService(
         app.state.skill_discovery,
@@ -483,6 +499,7 @@ def create_app(
     app.include_router(security_router)
     app.include_router(red_team_router)
     app.include_router(skills_router)
+    app.include_router(skills_admin_router)
     app.include_router(project_instructions_router)
     app.include_router(projects_router)
     app.include_router(capabilities_router)

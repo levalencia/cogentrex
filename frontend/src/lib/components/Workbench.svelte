@@ -20,7 +20,7 @@
     RunStats,
   } from '$lib/types';
   import { authenticatedFetch } from '$lib/auth';
-  import { readProjectScope } from '$lib/project-scope';
+  import { readProjectScope, writeProjectScope } from '$lib/project-scope';
   import { getRun, getRunEvents, listRunChildren, listRuns, rootRunId } from '$lib/runs';
 
   // ── Props ──────────────────────────────────────────────────────────
@@ -141,6 +141,13 @@
     } catch {
       return loaded;
     }
+  }
+
+  // Switching project in the chat is the same act as switching it in Settings: it is stored, and
+  // announced so every listener (this page, Settings) agrees on the project in use.
+  function chooseProject(next: string) {
+    activeProject = next;
+    writeProjectScope(next);
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────
@@ -723,6 +730,7 @@
       streaming={loading}
       bind:executionMode
       projectId={activeProject}
+      onProjectChange={chooseProject}
     />
   </main>
 

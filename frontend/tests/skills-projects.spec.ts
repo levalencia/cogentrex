@@ -173,7 +173,7 @@ test('the chosen project is the one used by the next chat message', async ({ pag
 
 test('enabling a skill does not pin it; pinning is a separate control', async ({ page }) => {
   const state = await backend(page, { admin: false });
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
   const enable = page.getByRole('switch', { name: 'Enable code-review' });
   const pin = page.getByRole('checkbox', { name: 'Always include code-review' });
   await expect(pin).toBeDisabled();
@@ -199,7 +199,7 @@ test('enabling a skill does not pin it; pinning is a separate control', async ({
 
 test('the chat skill chip searches by a word, lets the user tick skills, and sends them with ONE message', async ({ page }) => {
   const state = await backend(page, { admin: false });
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
   for (const name of ['code-review', 'performance-analysis']) {
     await page.getByRole('switch', { name: `Enable ${name}` }).click();
   }
@@ -257,7 +257,8 @@ test('Escape closes the picker without choosing anything', async ({ page }) => {
 
 test('only an administrator sees the create-skill form, and it sends every file', async ({ page }) => {
   const state = await backend(page, { admin: true });
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
+  await page.getByRole('button', { name: '+ New skill' }).click();
   const form = page.getByRole('form', { name: 'Create a skill' });
   await expect(form).toBeVisible();
 
@@ -281,7 +282,7 @@ test('only an administrator sees the create-skill form, and it sends every file'
 
 test('a non-administrator never sees the create-skill form', async ({ page }) => {
   await backend(page, { admin: false });
-  await page.goto('/settings');
+  await page.goto('/settings#skills');
 
   await expect(page.getByRole('heading', { name: 'Skills Catalog' })).toBeVisible();
   await expect(page.getByRole('form', { name: 'Create a skill' })).toHaveCount(0);
@@ -294,4 +295,66 @@ test('the settings page has no horizontal overflow on a phone', async ({ page })
   await page.getByRole('button', { name: 'New project' }).click();
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('the chat shows the active project and switching it there changes what the next message uses', async ({ page }) => {
+  const state = await backend(page, { admin: false });
+  state.projects.push({ project_id: 'debugging', is_default: false, enabled_skills: 1, created_at: 'x' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openChat(page);
+
+  const chip = page.getByRole('combobox', { name: 'Project for this chat' });
+  await expect(chip).toHaveValue('default');
+  await page.screenshot({ path: 'test-results/chat-project-chip.png' });
+
+  await expect(chip.locator('option', { hasText: 'debugging' })).toHaveCount(1);
+  await chip.selectOption('debugging');
+  await expect(chip).toHaveValue('debugging');
+  expect(await page.evaluate(() => localStorage.getItem('cogentrex.active-project'))).toBe('debugging');
+
+  await page.getByRole('textbox', { name: 'Message' }).fill('hello');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect.poll(() => state.chatBodies.length).toBe(1);
+  expect(state.chatBodies[0].project_id).toBe('debugging');
+});
+
+test('the project chosen in the chat is the one Settings shows, and the other way round', async ({ page }) => {
+  const state = await backend(page, { admin: false });
+  state.projects.push({ project_id: 'debugging', is_default: false, enabled_skills: 1, created_at: 'x' });
+  await openChat(page);
+  await page.getByRole('combobox', { name: 'Project for this chat' }).selectOption('debugging');
+
+  await page.goto('/settings');
+  await expect(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('debugging');
+  await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('default');
+
+  await openChat(page);
+  await expect(page.getByRole('combobox', { name: 'Project for this chat' })).toHaveValue('default');
+});
+
+test('the project picker opens the skill search for the project that is showing', async ({ page }) => {
+  const state = await backend(page, { admin: false });
+  state.projects.push({ project_id: 'alpha', is_default: false, enabled_skills: 0, created_at: 'x' });
+  await openChat(page);
+  await page.getByRole('combobox', { name: 'Project for this chat' }).selectOption('alpha');
+
+  const dialog = await openPicker(page);
+  await dialog.getByRole('searchbox', { name: 'Search skills' }).fill('review');
+  await dialog.getByRole('searchbox', { name: 'Search skills' }).press('Enter');
+
+  await expect(dialog.getByText(/No enabled skill matches/)).toBeVisible();
+  expect(state.searches.at(-1)).toMatchObject({ project_id: 'alpha' });
+  await expect(dialog.getByText('alpha', { exact: true }).first()).toBeVisible();
+});
+
+test('the chat composer has no horizontal overflow on a phone with the project chip', async ({ page }) => {
+  await backend(page, { admin: false });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openChat(page);
+
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  const chip = page.getByRole('combobox', { name: 'Project for this chat' });
+  await expect(chip).toBeVisible();
+  const box = await chip.boundingBox();
+  expect(box!.height).toBeGreaterThanOrEqual(36);
 });

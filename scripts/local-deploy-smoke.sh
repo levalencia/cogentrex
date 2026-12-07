@@ -130,7 +130,7 @@ AUTH_USER="smoke_${RANDOM}_${PPID}"
 AUTH_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')
 register_response=$(curl --fail --silent --show-error -X POST "$BASE_URL/api/auth/register" \
   -H 'Content-Type: application/json' \
-  --data "$(python3 -c 'import json,sys; print(json.dumps({"username":sys.argv[1],"password":sys.argv[2]}))' "$AUTH_USER" "$AUTH_PASSWORD")")
+  --data "$(python3 -c 'import json,sys; print(json.dumps({"username":sys.argv[1],"password":sys.argv[2],"email":sys.argv[1]+"@example.com"}))' "$AUTH_USER" "$AUTH_PASSWORD")")
 printf '%s' "$register_response" | python3 -c 'import json,sys; assert json.load(sys.stdin)["access_token"]'
 login_response=$(curl --fail --silent --show-error -X POST "$BASE_URL/api/auth/login" \
   -H 'Content-Type: application/json' \
@@ -185,7 +185,7 @@ unset ACCESS_TOKEN AUTH_HEADER_NAME
 
 curl --fail --silent --show-error "$BASE_URL/metrics" | python3 -c 'import sys; assert sys.stdin.read().strip()'
 migration=$("${compose[@]}" exec -T postgres psql -U cogentrex -d cogentrex -Atqc 'select version_num from alembic_version')
-[[ "$migration" == "20260930_30" ]]
+[[ "$migration" == "20260930_33" ]]
 "${compose[@]}" exec -T backend python -m app.acceptance.control_plane
 "${compose[@]}" exec -T backend python -c "import urllib.request; urllib.request.urlopen('http://otel-collector:13133/', timeout=3)"
 

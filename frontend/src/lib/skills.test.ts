@@ -137,6 +137,43 @@ describe('createSkill', () => {
     await expect(createSkill(input)).rejects.toThrow('duplicate reference path: a.md');
   });
 
+  it('sends the reason that unlocks a scan warning, and only when there is one', async () => {
+    fetchMock.mockImplementation(async () => ok({ id: 'k' }, 201)); // a FRESH response per call: a body reads once
+    await createSkill({ name: 'a', description: 'b', content: 'c', accept_warnings_reason: '  reviewed  ' });
+    await createSkill({ name: 'a', description: 'b', content: 'c', accept_warnings_reason: '   ' });
+
+    expect(body(0)).toMatchObject({ accept_warnings_reason: 'reviewed' });
+    expect(body(1)).not.toHaveProperty('accept_warnings_reason');
+  });
+
+  it('keeps the scan findings and code from a blocked skill so the page can show them', async () => {
+    const findings = [{ kind: 'prompt-override', severity: 'critical', file: 'SKILL.md', line: 2, excerpt: 'Ignore previous', documentation: false }];
+    fetchMock.mockResolvedValue(
+      ok({ detail: { code: 'skill_blocked', verdict: 'dangerous', message: 'The safety scan found a dangerous pattern.', findings } }, 422),
+    );
+
+    await expect(createSkill(input)).rejects.toMatchObject({
+      status: 422,
+      code: 'skill_blocked',
+      verdict: 'dangerous',
+      findings,
+    });
+  });
+
+  it('keeps the findings from a warning too, with the 409 code', async () => {
+    fetchMock.mockResolvedValue(
+      ok({ detail: { code: 'skill_warning', verdict: 'warn', message: 'Read them, then confirm.', findings: [{ kind: 'excessive-permissions', severity: 'high', file: 'SKILL.md', line: 1, excerpt: 'run any command', documentation: false }] } }, 409),
+    );
+
+    await expect(createSkill(input)).rejects.toMatchObject({ status: 409, code: 'skill_warning', verdict: 'warn' });
+  });
+
+  it('tolerates a refusal whose findings are missing or malformed', async () => {
+    fetchMock.mockResolvedValue(ok({ detail: { code: 'skill_warning', message: 'm', findings: 'nope' } }, 409));
+
+    await expect(createSkill(input)).rejects.toMatchObject({ findings: [] });
+  });
+
   it('says plainly that creating needs an administrator on 403', async () => {
     fetchMock.mockResolvedValue(ok({ detail: 'Administrator access required' }, 403));
     await expect(createSkill(input)).rejects.toThrow(/administrator/i);

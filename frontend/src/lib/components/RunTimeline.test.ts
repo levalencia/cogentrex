@@ -6,6 +6,11 @@ const api = vi.hoisted(() => ({
   getRunEventsPaged: vi.fn(),
   listRuns: vi.fn(),
 }));
+const skillsApi = vi.hoisted(() => ({ getRunSkillSelection: vi.fn() }));
+vi.mock('$lib/skills', async (importOriginal) => {
+  const real = await importOriginal<typeof import('$lib/skills')>();
+  return { ...real, ...skillsApi };
+});
 vi.mock('$lib/auth', () => ({
   isAdmin: () => false,
   authenticatedFetch: vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200 })),
@@ -45,6 +50,8 @@ const events = [
 const header = () => screen.getByRole('region', { name: 'Why the run stopped' });
 
 beforeEach(() => {
+  skillsApi.getRunSkillSelection.mockReset();
+  skillsApi.getRunSkillSelection.mockResolvedValue(null);
   api.listRuns.mockResolvedValue([running]);
   api.getRun.mockResolvedValue(running);
   api.getRunEventsPaged.mockResolvedValue({ items: events, complete: true });
@@ -131,5 +138,59 @@ describe('RunTimeline: a run that finishes while the tab is open', () => {
     const atCap = api.getRun.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(api.getRun.mock.calls.length).toBe(atCap);
+  });
+});
+
+describe('RunTimeline: the Reload button reloads everything on the tab', () => {
+  it('re-reads the run, its events and the skills used', async () => {
+    api.listRuns.mockResolvedValue([completed]);
+    api.getRun.mockResolvedValue(completed);
+    render(RunTimeline, { props: { conversationId: 'c1' } });
+    await screen.findByRole('region', { name: 'Why the run stopped' });
+    await waitFor(() => expect(skillsApi.getRunSkillSelection).toHaveBeenCalledTimes(1));
+    const runCalls = api.getRun.mock.calls.length;
+    const eventCalls = api.getRunEventsPaged.mock.calls.length;
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+
+    await waitFor(() => expect(api.getRun.mock.calls.length).toBeGreaterThan(runCalls));
+    await waitFor(() => expect(api.getRunEventsPaged.mock.calls.length).toBeGreaterThan(eventCalls));
+    await waitFor(() => expect(skillsApi.getRunSkillSelection).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows what the skills box says NOW after a reload, not what it said before', async () => {
+    api.listRuns.mockResolvedValue([completed]);
+    api.getRun.mockResolvedValue(completed);
+    skillsApi.getRunSkillSelection
+      .mockResolvedValueOnce({ run_id: 'r1', project_id: 'default', enabled_skills: 0, snapshot_available: true, selected: [], rejected: [], summary: 'OLD answer' })
+      .mockResolvedValueOnce({ run_id: 'r1', project_id: 'default', enabled_skills: 1, snapshot_available: true, selected: [], rejected: [], summary: 'NEW answer' });
+    render(RunTimeline, { props: { conversationId: 'c1' } });
+    await screen.findByText('OLD answer');
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+
+    expect(await screen.findByText('NEW answer')).toBeTruthy();
+    expect(screen.queryByText('OLD answer')).toBeNull();
+  });
+
+  it('is disabled while it is loading, so a double click cannot start two loads', async () => {
+    let release: (v: unknown) => void = () => {};
+    api.listRuns.mockReturnValue(new Promise((r) => (release = r)));
+    render(RunTimeline, { props: { conversationId: 'c1' } });
+
+    expect((screen.getByRole('button', { name: 'Reload' }) as HTMLButtonElement).disabled).toBe(true);
+    release([completed]);
+  });
+
+  it('keeps the page usable and says so when a reload fails', async () => {
+    api.listRuns.mockResolvedValueOnce([completed]).mockRejectedValueOnce(new Error('Runs unavailable'));
+    api.getRun.mockResolvedValue(completed);
+    render(RunTimeline, { props: { conversationId: 'c1' } });
+    await screen.findByRole('region', { name: 'Why the run stopped' });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Runs unavailable');
+    expect((screen.getByRole('button', { name: 'Reload' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

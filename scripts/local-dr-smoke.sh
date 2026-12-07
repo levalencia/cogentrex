@@ -117,7 +117,7 @@ wait_ready "$SOURCE_URL"
 stage="authentication_and_conversation"
 AUTH_USER="dr_${SUFFIX}"
 AUTH_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(30))')
-auth_payload=$(python3 -c 'import json,sys; print(json.dumps({"username":sys.argv[1],"password":sys.argv[2]}))' "$AUTH_USER" "$AUTH_PASSWORD")
+auth_payload=$(python3 -c 'import json,sys; print(json.dumps({"username":sys.argv[1],"password":sys.argv[2],"email":sys.argv[1]+"@example.com"}))' "$AUTH_USER" "$AUTH_PASSWORD")
 register_response=$(api -X POST "$SOURCE_URL/api/auth/register" -H 'Content-Type: application/json' --data "$auth_payload")
 USER_ID=$(printf '%s' "$register_response" | json_field user_id)
 login_response=$(api -X POST "$SOURCE_URL/api/auth/login" -H 'Content-Type: application/json' --data "$auth_payload")

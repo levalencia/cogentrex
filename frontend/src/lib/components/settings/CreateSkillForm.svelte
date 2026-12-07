@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AlertTriangle, CheckCircle2, FilePlus2, Loader2, Trash2 } from 'lucide-svelte';
-  import { createSkill, type SkillCatalogItem } from '$lib/skills';
+  import { createSkill, SkillsApiError, type ScanFinding, type SkillCatalogItem } from '$lib/skills';
   import {
     MAX_REFERENCES,
     MAX_TAG_LENGTH,
@@ -24,6 +24,11 @@
   let busy = $state(false);
   let serverError = $state('');
   let done = $state('');
+  // Set when the safety scan refused the skill. A refusal belongs to the text that was scanned, so it is
+  // discarded the moment any field changes: an approval can never ride along on different text.
+  let refusal = $state<{ verdict: 'dangerous' | 'warn'; message: string; findings: ScanFinding[] } | null>(null);
+  let scanReason = $state('');
+  let scanned = $state('');
 
   const triggerList = $derived(splitList(triggers));
   const negativeList = $derived(splitList(negatives));
@@ -39,6 +44,14 @@
   );
   const complete = $derived(name !== '' && description.trim() !== '' && content.trim() !== '');
   const canSubmit = $derived(complete && !problem && !busy);
+  const fingerprint = $derived(JSON.stringify([name, description, content, tagList, triggerList, negativeList, files]));
+  $effect(() => {
+    if (refusal && fingerprint !== scanned) {
+      refusal = null;
+      scanReason = '';
+    }
+  });
+  const canConfirm = $derived(refusal?.verdict === 'warn' && scanReason.trim() !== '' && !busy);
 
   function addFile() {
     if (files.length < MAX_REFERENCES) files = [...files, { path: '', content: '' }];
@@ -53,13 +66,14 @@
     files = [];
   }
 
-  async function submit() {
-    if (!canSubmit) return;
+  async function submit(withReason = false) {
+    if (withReason ? !canConfirm : !canSubmit) return;
     busy = true;
     serverError = '';
     done = '';
     try {
       const created = await createSkill({
+        ...(withReason ? { accept_warnings_reason: scanReason } : {}),
         name,
         description: description.trim(),
         content,
@@ -71,10 +85,17 @@
       done = files.length
         ? `Skill "${name}" created. Its files must be reviewed before the skill can be used.`
         : `Skill "${name}" created. Enable it for a project to use it.`;
+      refusal = null;
+      scanReason = '';
       reset();
       onCreated(created);
     } catch (cause) {
-      serverError = cause instanceof Error ? cause.message : 'Could not create the skill';
+      if (cause instanceof SkillsApiError && cause.verdict) {
+        refusal = { verdict: cause.verdict, message: cause.message, findings: cause.findings };
+        scanned = fingerprint;
+      } else {
+        serverError = cause instanceof Error ? cause.message : 'Could not create the skill';
+      }
     } finally {
       busy = false;
     }
@@ -140,6 +161,33 @@
     {#if files.length > 0}<p class="note">Files are reviewed before the skill can be used.</p>{/if}
   </fieldset>
 
+  {#if refusal}
+    <div class="scan {refusal.verdict}" data-testid="scan-refusal" role="alert">
+      <strong>
+        {refusal.verdict === 'dangerous'
+          ? 'Blocked by the safety scan. This cannot be overridden.'
+          : 'The safety scan found warnings. Read them before you continue.'}
+      </strong>
+      <ul>
+        {#each refusal.findings.slice(0, 12) as f, i (i)}
+          <li>
+            <b>{f.kind}</b> in {f.file}:{f.line}{#if f.documentation} <em>(inside documentation)</em>{/if}
+            <code>{f.excerpt}</code>
+          </li>
+        {/each}
+      </ul>
+      <p class="hint">A scan checks for known risky patterns. It is not a guarantee, and a clean result is not a review.</p>
+      {#if refusal.verdict === 'warn'}
+        <label>Why is this acceptable? (recorded with your name)
+          <textarea rows="2" maxlength="1000" bind:value={scanReason} data-testid="scan-reason" aria-label="Reason"></textarea>
+        </label>
+        <div class="actions">
+          <button type="button" class="primary" disabled={!canConfirm} onclick={() => void submit(true)} aria-label="Create anyway">Create anyway</button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   {#if problem}
     <div class="state error" role="alert"><AlertTriangle size={15} /><span>{problem}</span></div>
   {:else if serverError}
@@ -174,6 +222,12 @@
   .state{display:flex;align-items:center;gap:.45rem;font-size:.82rem}
   .state.error{color:#ff7b72}
   .state.ok{color:#3fb950}
+  .scan{display:grid;gap:.5rem;padding:.75rem;border-radius:.6rem;border:1px solid var(--border);font-size:.8rem}
+  .scan.dangerous{border-color:#ff7b72;color:#ff7b72}
+  .scan.warn{border-color:var(--accent,#ff8a1f)}
+  .scan ul{margin:0;padding:0;list-style:none;display:grid;gap:.35rem}
+  .scan li{display:grid;gap:.15rem;color:var(--secondary)}
+  .scan code{font-size:.7rem;padding:.2rem .4rem;border-radius:.35rem;background:var(--bg);overflow-x:auto}
   .actions{display:flex;justify-content:flex-end}
   :global(.spin){animation:cs-spin 1s linear infinite}
   @keyframes cs-spin{to{transform:rotate(360deg)}}

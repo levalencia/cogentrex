@@ -91,6 +91,10 @@ export function buildSpanTree(input: TimelineEvent[]): SpanTree {
   const stopReason = text(stopped ? payloadOf(stopped).reason : '');
   const stopFailed = !!stopped && (!!payloadOf(stopped).error || FAILED_STOPS.has(stopReason));
 
+  // Iterations in which the model wrote answer text. A model call in such an iteration produced the
+  // final answer, and its recorded duration includes the time spent streaming it.
+  const wroteText = new Set(events.filter((e) => e.kind === 'text_delta').map((e) => e.iteration));
+
   let counter = 0;
   const id = (prefix: string): string => `${prefix}-${(counter += 1)}`;
   const node = (n: Omit<SpanNode, 'id' | 'children' | 'durationMs'> & { children?: SpanNode[] }): SpanNode => ({
@@ -166,11 +170,12 @@ export function buildSpanTree(input: TimelineEvent[]): SpanTree {
         const begin = exact ? Math.max(0, start - recorded) : (opened ?? it.startMs);
         if (!exact) allExact = false;
         const reason = text(p.provider_stop_reason);
+        const answered = wroteText.has(event.iteration) && reason !== 'max_tokens' && reason !== 'tool_use';
         it.children.push(
           node({
             kind: 'model',
             title: 'Model call',
-            subtitle: reason ? `stopped: ${reason}` : '',
+            subtitle: answered ? 'final answer · duration includes streaming it' : reason ? `stopped: ${reason}` : '',
             startMs: begin,
             endMs: Math.max(start, begin),
             exact,
