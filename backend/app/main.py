@@ -101,6 +101,7 @@ from app.skills.bootstrap import BundledSkillBootstrap
 from app.skills.bundled import bundled_skills
 from app.skills.catalog import create_skill_catalog_provider
 from app.skills.catalog_repository import CatalogRepository
+from app.skills.catalog_vectors import CatalogVectorIndex
 from app.skills.context import EffectiveContextEnrichmentService
 from app.skills.discovery import SkillDiscoveryService
 from app.skills.github_fetch import GitHubFetcher
@@ -230,6 +231,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.runtime_settings = RuntimeSettingsRepository(repository.session_factory)
     app.state.skill_search = SkillSearchService(
         app.state.skill_repository, repository.session_factory, app.state.embedding_service
+    )
+    app.state.catalog_vectors = CatalogVectorIndex(
+        repository.session_factory, app.state.embedding_service
     )
     app.state.request_context_preparer = RequestContextPreparationService(
         app.state.skill_discovery,

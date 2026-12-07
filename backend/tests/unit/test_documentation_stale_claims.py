@@ -78,8 +78,8 @@ class TestMigrationHeadReference:
         for path in self.CURRENT_STATE_DOCS:
             content = path.read_text(encoding="utf-8")
             relpath = str(path.relative_to(ROOT))
-            assert "20260930_32" in content, (
-                f"{relpath} does not reference current migration head 20260930_32"
+            assert "20260930_33" in content, (
+                f"{relpath} does not reference current migration head 20260930_33"
             )
 
 
@@ -268,8 +268,8 @@ class TestDatabaseSchemaHead:
         schema = (ROOT / "docs" / "course" / "reference" / "database-schema.md").read_text(
             encoding="utf-8"
         )
-        assert "20260930_32" in schema, (
-            "database-schema.md does not reference current migration head 20260930_32"
+        assert "20260930_33" in schema, (
+            "database-schema.md does not reference current migration head 20260930_33"
         )
         assert "20260826_08" not in schema or "→" in schema.split("20260826_08")[1][:20], (
             "database-schema.md still references 08 as the head"

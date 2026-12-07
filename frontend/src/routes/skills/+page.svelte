@@ -23,8 +23,11 @@
     deleteSource,
     describeSync,
     getEntry,
+    describeSearch,
     getFacets,
+    getIndexStatus,
     getRequirements,
+    indexBatch,
     isValidRepo,
     listCatalog,
     listSources,
@@ -33,10 +36,15 @@
     provenanceLine,
     runTrial,
     scanEntry,
+    sharedNames,
+    shortPath,
     syncSource,
     type CatalogItem,
     type EntryDetail,
+    type CatalogPage,
     type FacetCounts,
+    type IndexStatus,
+    type SearchMode,
     type Requirements,
     type SortName,
     type Source,
@@ -61,7 +69,21 @@
   let tag = $state('');
   let status = $state<Status | ''>('');
   let sourceFilter = $state('');
-  let sort = $state<SortName>('name');
+  // `relevance` without a text query is the name order, so it is a safe default.
+  let sort = $state<SortName>('relevance');
+  let mode = $state<SearchMode>('words');
+  let searched = $state<CatalogPage | null>(null); // how the server read the last text query
+  let searchedText = $state('');
+
+  // Meaning index: embedding thousands of skills spends provider budget, so it is a deliberate,
+  // confirmed, batch-by-batch action with the cost shown first.
+  const INDEX_BATCH = 100;
+  let indexOpen = $state(false);
+  let indexInfo = $state<IndexStatus | null>(null);
+  let indexStep = $state<'idle' | 'confirm' | 'running' | 'done'>('idle');
+  let indexRemaining = $state(0);
+  let indexEmbedded = $state(0);
+  let indexError = $state('');
 
   // Registered sources (GitHub repositories). Failing to load them must never break the catalog below.
   let suggested = $state<SuggestedSource[]>([]); // only the ones not registered yet
@@ -95,6 +117,7 @@
   let trialResult = $state<TrialResult | null>(null);
   let trialError = $state('');
 
+  const twins = $derived(sharedNames(items));
   const repoOk = $derived(isValidRepo(newRepo));
   const repoHelp = $derived(
     newRepo.trim() && !repoOk ? 'Use the form owner/name, for example levalencia/agent-god-mode.' : '',
@@ -120,13 +143,17 @@
         status,
         sourceId: sourceFilter,
         sort,
+        mode,
       });
       items = result.items;
       total = result.total;
+      searched = result;
+      searchedText = q;
     } catch (e) {
       error = e instanceof Error ? e.message : 'Could not load the catalog';
       items = [];
       total = 0;
+      searched = null;
     }
     loading = false;
     void loadFacets();
@@ -224,7 +251,7 @@
       } else {
         say(`Sync failed: ${SOURCE_ERROR_LABEL[r.error_code ?? ''] ?? 'the sync failed'}.`, 'bad');
       }
-      await Promise.all([loadSources(), loadSuggested(), loadList(), loadTags()]);
+      await Promise.all([loadSources(), loadList(), loadTags()]);
     } catch (e) {
       say(e instanceof Error ? e.message : 'Could not sync the source', 'bad');
     }
@@ -310,6 +337,51 @@
   function select(id: string) {
     selectedId = id;
     void loadDetail(id);
+  }
+
+  const explain = $derived(searched && searchedText.trim() ? describeSearch(searched, searchedText) : '');
+  const grouped = (n: number) => n.toLocaleString('en-US');
+
+  async function toggleIndex() {
+    indexOpen = !indexOpen;
+    if (!indexOpen) return;
+    indexError = '';
+    try {
+      indexInfo = await getIndexStatus();
+    } catch (e) {
+      indexInfo = null;
+      indexError = e instanceof Error ? e.message : 'Could not read the meaning index';
+    }
+  }
+
+  async function runIndex() {
+    indexStep = 'running';
+    indexError = '';
+    indexEmbedded = 0;
+    try {
+      for (;;) {
+        const r = await indexBatch(INDEX_BATCH);
+        indexEmbedded += r.embedded;
+        indexRemaining = r.remaining;
+        if (r.failed > 0) {
+          indexError = `${r.failed} entries failed to embed. Stopped; nothing was lost, run it again to resume.`;
+          indexStep = 'idle';
+          break;
+        }
+        if (r.remaining === 0 || r.embedded === 0) {
+          indexStep = 'done';
+          break;
+        }
+      }
+    } catch (e) {
+      indexError = e instanceof Error ? e.message : 'Indexing failed';
+      indexStep = 'idle';
+    }
+    try {
+      indexInfo = await getIndexStatus();
+    } catch {
+      /* the numbers are a convenience */
+    }
   }
 
   function applyFilters() {
@@ -451,39 +523,39 @@
       </div>
     {/if}
 
-    <ul class="source-list">
+    <ul class="source-grid" data-testid="source-grid">
       {#each sources as s (s.id)}
-        <li class="source-row" data-testid="source-row" data-status={s.last_status}>
-          <div class="source-main">
-            <a href={s.url} target="_blank" rel="noreferrer noopener"><strong>{s.repo}</strong></a>
+        <li class="source-tile" data-testid="source-row" data-status={s.last_status}>
+          <div class="tile-head">
+            <a href={s.url} target="_blank" rel="noreferrer noopener" class="tile-repo" title={s.repo}><strong>{s.repo}</strong></a>
             <span class="pill">{s.ref}</span>
-            <span class="meta">{s.entries} in the catalog · {s.installed} installed</span>
           </div>
+          <p class="meta tile-counts">{s.entries} in the catalog · {s.installed} installed</p>
           <p class="meta sync-line {s.last_status}">{describeSync(s)}</p>
-          <div class="source-actions">
-            <!-- The accessible name STARTS with the visible text ("label in name"), then says which repo. -->
-            <button class="primary" onclick={() => doSync(s)} disabled={sourceBusy !== null} aria-label={`${syncLabel(s)} ${s.repo}`}>
-              {syncLabel(s)}
-            </button>
-            <button class="ghost" onclick={() => showSkillsOf(s)} aria-label={`Show skills of ${s.repo}`}>Show skills</button>
-            <button class="ghost" onclick={() => (confirmRemove = s)} disabled={sourceBusy !== null} aria-label={`Remove ${s.repo}`}>Remove</button>
-          </div>
+          {#if confirmRemove && confirmRemove.id === s.id}
+            <div class="confirm" role="alertdialog" aria-label="Confirm removing the source" data-testid="source-confirm">
+              <p>
+                Remove <strong>{s.repo}</strong>? Its {s.entries} skills are kept in the catalog
+                (installed ones stay installed); only the link to this source goes.
+              </p>
+              <div class="actions">
+                <button class="primary" onclick={() => doRemove(s)}>Yes, remove</button>
+                <button class="ghost" onclick={() => (confirmRemove = null)}>Cancel</button>
+              </div>
+            </div>
+          {:else}
+            <div class="source-actions">
+              <!-- The accessible name STARTS with the visible text ("label in name"), then says which repo. -->
+              <button class="primary" onclick={() => doSync(s)} disabled={sourceBusy !== null} aria-label={`${syncLabel(s)} ${s.repo}`}>
+                {syncLabel(s)}
+              </button>
+              <button class="ghost" onclick={() => showSkillsOf(s)} aria-label={`Show skills of ${s.repo}`}>Show skills</button>
+              <button class="ghost" onclick={() => (confirmRemove = s)} disabled={sourceBusy !== null} aria-label={`Remove ${s.repo}`}>Remove</button>
+            </div>
+          {/if}
         </li>
       {/each}
     </ul>
-
-    {#if confirmRemove}
-      <div class="confirm" role="alertdialog" aria-label="Confirm removing the source" data-testid="source-confirm">
-        <p>
-          Remove <strong>{confirmRemove.repo}</strong>? Its {confirmRemove.entries} skills are kept in the catalog
-          (installed ones stay installed); only the link to this source goes.
-        </p>
-        <div class="actions">
-          <button class="primary" onclick={() => confirmRemove && doRemove(confirmRemove)}>Yes, remove</button>
-          <button class="ghost" onclick={() => (confirmRemove = null)}>Cancel</button>
-        </div>
-      </div>
-    {/if}
 
     <form
       class="add-source"
@@ -544,7 +616,7 @@
   <section class="filters" aria-label="Filters">
     <input
       type="search"
-      placeholder="Search name or description"
+      placeholder={mode === 'semantic' ? 'Describe what you want to do' : 'Search name, description or tags'}
       bind:value={q}
       onkeydown={(e) => e.key === 'Enter' && applyFilters()}
       aria-label="Search skills"
@@ -562,7 +634,12 @@
     <select bind:value={sort} onchange={applyFilters} aria-label="Sort skills" data-testid="skills-sort">
       {#each SORT_OPTIONS as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
     </select>
+    <div class="modes" role="group" aria-label="Search mode">
+      <button class="chip" class:on={mode === 'words'} aria-pressed={mode === 'words'} onclick={() => { mode = 'words'; if (q.trim()) applyFilters(); }} data-testid="mode-words">By words</button>
+      <button class="chip" class:on={mode === 'semantic'} aria-pressed={mode === 'semantic'} onclick={() => { mode = 'semantic'; if (q.trim()) applyFilters(); }} data-testid="mode-semantic">By meaning</button>
+    </div>
     <button class="primary" onclick={applyFilters}>Search</button>
+    <button class="ghost" onclick={toggleIndex} aria-expanded={indexOpen} data-testid="index-open">Meaning index</button>
     <div class="chips" aria-label="Popular tags">
       {#each tags as t (t.tag)}
         <button class="chip" class:on={tag === t.tag} onclick={() => pick(t.tag)} aria-pressed={tag === t.tag}>
@@ -571,6 +648,43 @@
       {/each}
     </div>
   </section>
+
+  {#if indexOpen}
+    <section class="index-panel" data-testid="index-panel" aria-label="Meaning index">
+      <h3>Meaning index</h3>
+      {#if indexInfo}
+        <p>
+          {grouped(indexInfo.indexed)} of {grouped(indexInfo.total)} skills are indexed with <code>{indexInfo.model}</code>.
+        </p>
+        {#if !indexInfo.usable}
+          <p class="notice bad">Meaning search needs a real embedding provider. This stack uses a mock, so nothing can be indexed.</p>
+        {:else if indexInfo.pending === 0}
+          <p class="notice ok">Everything is indexed and up to date. Nothing to spend.</p>
+        {:else if indexStep === 'running'}
+          <p data-testid="index-progress">Indexing… {grouped(indexEmbedded)} done, {grouped(indexRemaining)} left.</p>
+        {:else if indexStep === 'done'}
+          <p class="notice ok" data-testid="index-done">Done: {grouped(indexEmbedded)} skills indexed.</p>
+        {:else if indexStep === 'confirm'}
+          <p class="notice warn" data-testid="index-cost">
+            This will embed {grouped(indexInfo.pending)} skills, about {grouped(indexInfo.approxTokens)} tokens at most
+            ({grouped(indexInfo.characters)} characters). It calls the embedding provider and may cost money.
+            It runs in batches of {INDEX_BATCH} and can be stopped by closing the page; finished batches are kept.
+          </p>
+          <div class="row">
+            <button class="primary" onclick={runIndex} data-testid="index-confirm">Yes, spend it</button>
+            <button class="ghost" onclick={() => (indexStep = 'idle')} data-testid="index-cancel">Cancel</button>
+          </div>
+        {:else}
+          <p>
+            {grouped(indexInfo.pending)} skills are not indexed. Reading this cost nothing; indexing them is
+            up to {grouped(indexInfo.approxTokens)} tokens.
+          </p>
+          <button class="primary" onclick={() => (indexStep = 'confirm')} data-testid="index-start">Index {grouped(indexInfo.pending)} skills</button>
+        {/if}
+      {/if}
+      {#if indexError}<p class="notice bad" role="alert" data-testid="index-error"><AlertTriangle size={14} /> {indexError}</p>{/if}
+    </section>
+  {/if}
 
   {#if error}
     <div class="notice bad" role="alert"><AlertTriangle size={16} /> {error}</div>
@@ -581,6 +695,7 @@
       <p class="count" data-testid="skills-count">
         {#if loading}Loading…{:else}{total} skill{total === 1 ? '' : 's'}{tag ? ` tagged “${tag}”` : ''}{/if}
       </p>
+      {#if explain && !loading}<p class="explain" data-testid="search-explain">{explain}</p>{/if}
 
       {#if !loading && !error && items.length === 0}
         <div class="empty" data-testid="skills-empty">
@@ -609,8 +724,15 @@
               <button class="card-title" onclick={(e) => { e.stopPropagation(); select(item.catalog_id); }}>{item.display_name}</button>
               <span class="pill s-{item.status}">{STATUS_LABEL[item.status]}</span>
             </div>
+            {#if item.similarity !== undefined}
+              <p class="meta sim" data-testid="similarity">Closeness: {Math.round(item.similarity * 100)}%</p>
+            {/if}
             <p class="desc">{item.description}</p>
             <p class="meta" data-testid="card-source">Source: {item.source_repo ?? 'command line'}</p>
+            <p class="meta" data-testid="card-path">Folder: {shortPath(item.path)}</p>
+            {#if twins.has(item.display_name.toLowerCase())}
+              <p class="meta warn" data-testid="card-twin">Same name as another skill here. Check the folder and description before you install.</p>
+            {/if}
             <p class="meta">{provenanceLine(item)}</p>
             {#if item.needs_mcp.length || item.needs_tools.length}
               <p class="meta needs">
@@ -826,6 +948,12 @@
   .chip.on, .chip:hover { border-color: var(--accent); color: var(--text-primary, #f3f7fb); }
   .layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
   @media (max-width: 62rem) { .layout { grid-template-columns: 1fr; } }
+  .modes { display: inline-flex; gap: 0.3rem; }
+  .explain { font-size: 0.8rem; color: var(--text-secondary, #b6c2d1); margin: -0.3rem 0 0.7rem; border-left: 2px solid var(--accent, #ff8a3d); padding-left: 0.6rem; }
+  .index-panel { background: var(--bg-secondary, #10161f); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.8rem 1rem; margin-bottom: 0.8rem; display: flex; flex-direction: column; gap: 0.5rem; }
+  .index-panel h3 { margin: 0; font-size: 0.9rem; }
+  .index-panel .row { display: flex; gap: 0.5rem; }
+  .sim { color: var(--accent, #ff8a3d); }
   .count { font-size: 0.78rem; color: var(--text-muted, #7f8b9b); margin-bottom: 0.6rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.8rem; }
   .card { text-align: left; background: var(--bg-secondary, #10161f); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.85rem; cursor: pointer; color: inherit; display: flex; flex-direction: column; gap: 0.35rem; }
@@ -835,7 +963,7 @@
   .sources { background: var(--bg-secondary, #10161f); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.9rem 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
   .sources h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); margin: 0; display: flex; gap: 0.4rem; align-items: center; }
   .hint code { background: var(--bg, #0a0f16); padding: 0.05rem 0.35rem; border-radius: 0.3rem; font-size: 0.75rem; }
-  .source-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+  .source-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.6rem; }
   .suggested { border: 1px dashed var(--border); border-radius: 0.6rem; padding: 0.6rem 0.75rem; display: grid; gap: 0.5rem; }
   .suggested-head { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
   .suggested-head .meta { flex: 1; min-width: 14rem; }
@@ -843,11 +971,15 @@
   .suggested-list li { display: flex; gap: 0.6rem; align-items: center; }
   .suggested-repo { font-weight: 600; font-size: 0.8rem; min-width: 15rem; }
   .suggested-list .meta { flex: 1; }
-  .source-row { border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.6rem 0.75rem; display: grid; gap: 0.3rem; }
-  .source-row[data-status='failed'] { border-color: var(--error); }
-  .source-main { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-  .source-main a { color: var(--text-primary, #f3f7fb); text-decoration: none; }
-  .source-main a:hover { color: var(--accent); }
+  .source-tile { border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.7rem 0.8rem; display: flex; flex-direction: column; gap: 0.35rem; background: var(--bg-tertiary, #151c26); }
+  .source-tile[data-status='failed'] { border-color: var(--error); }
+  .source-tile[data-status='ok'] { border-color: var(--success); }
+  .tile-head { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; }
+  .tile-repo { color: var(--text-primary, #f3f7fb); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .tile-repo:hover { color: var(--accent); }
+  .tile-counts { margin: 0; }
+  .source-tile .sync-line { margin: 0; flex: 1; font-size: 0.75rem; }
+  .source-tile .source-actions { margin-top: auto; }
   .sync-line.ok { color: var(--success); }
   .sync-line.failed { color: var(--error); }
   .source-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }

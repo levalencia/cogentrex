@@ -169,7 +169,7 @@ quality, arbitrary repository trust, or external production readiness.
 
 ## Skills management: import, scan, requirements and install (current Alembic head)
 
-The current Alembic head is `20260930_32`. Revision `20260930_31` adds four tables: `skill_catalog` (imported skills with
+The current Alembic head is `20260930_33`. Revision `20260930_31` adds four tables: `skill_catalog` (imported skills with
 provenance, status and the translated SKILL.md), `skill_catalog_tags` (tags with their origin, indexed for
 filtering), `skill_scans` (one row per scan) and `skill_bench_runs` (bench evidence; **no code writes to it
 yet**, see "Not built").
@@ -179,6 +179,14 @@ owner-scoped `skill_catalog.source_id`. The database refuses any host but `githu
 `owner/name`, a sync recorded as `ok` without a commit and a time, and deleting a source that entries still point at.
 Deleting a source is done by the repository, which clears the link first: a composite `SET NULL` would also null
 `owner_id`, and the column-list form exists only on Postgres 15+.
+
+Revision `20260930_33` adds `skill_catalog_embeddings`: one vector per catalog entry per embedding model, keyed
+by owner, entry and model, with the hash of the embedded text and a cascade delete with the entry. It is purely
+additive. It exists because `skill_embeddings` belongs to installed revisions, and an imported catalog of thousands
+of entries must be searchable by meaning without installing any of them. Nothing is embedded until an administrator
+calls `POST /api/skills-admin/catalog/index`, in bounded batches; `GET /api/skills-admin/catalog/index` reports the
+pending count and an upper-bound token estimate without calling a provider. With a mock provider the index refuses
+to run and `mode=semantic` falls back to word search and says so (`fallback_reason`).
 
 ### What exists
 

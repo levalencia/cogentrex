@@ -889,3 +889,137 @@ async def test_sorting_by_status_follows_the_lifecycle_for_all_five_statuses(wor
 
     assert asc == ["imported", "needs_review", "blocked", "verified", "installed"]
     assert desc == list(reversed(asc))
+
+
+# ---- word search: any order, any form, tags too, ranked ------------------------------------------------------
+
+
+async def _add(catalog, name: str, description: str, tags: str = "") -> None:
+    raw = f"---\nname: {name}\ndescription: {description}\ntags: [{tags}]\nlicense: MIT\n---\n# {name}\nBody.\n".encode()
+    skill = normalise_skill(
+        raw=raw, repo=REPO, commit=COMMIT, path=f"organized-skills/{name}/SKILL.md", references={}
+    )
+    assert isinstance(skill, ImportedSkill), skill
+    await catalog.add(ALICE, skill)
+
+
+async def _words_world(catalog) -> None:
+    await _add(catalog, "swe-handbook", "How a software team practises engineering", "process")
+    await _add(
+        catalog, "py-service", "Start a Python service with logging and tests", "python, logging"
+    )
+    await _add(catalog, "svelte-kit-app", "Build a SvelteKit front end", "svelte, frontend")
+    await _add(catalog, "pdf-tools", "Extract PDF text", "pdf")
+
+
+async def test_words_match_in_any_order_and_any_form(world) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    assert [
+        i.display_name for i in (await catalog.list(ALICE, q="software engineering")).items
+    ] == ["swe-handbook"]
+    assert [
+        i.display_name for i in (await catalog.list(ALICE, q="engineering software")).items
+    ] == ["swe-handbook"]
+    assert [i.display_name for i in (await catalog.list(ALICE, q="engineer")).items] == [
+        "swe-handbook"
+    ]
+
+
+async def test_a_word_can_match_a_tag_that_is_not_in_the_name_or_description(world) -> None:
+    catalog, _ = world
+    await _add(catalog, "alpha", "Does one thing", "observability")
+
+    assert (await catalog.list(ALICE, q="observability")).total == 1
+
+
+async def test_every_word_must_match_when_some_skill_has_them_all(world) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    page = await catalog.list(ALICE, q="python logging")
+
+    assert [i.display_name for i in page.items] == ["py-service"]
+    assert page.match == "all"
+
+
+async def test_when_no_skill_has_every_word_the_best_partial_matches_come_first(world) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    page = await catalog.list(ALICE, q="python svelte logging kubernetes", sort="relevance")
+
+    assert page.match == "any"
+    names = [i.display_name for i in page.items]
+    assert names[0] == "py-service"  # python + logging beats svelte alone
+    assert "svelte-kit-app" in names
+    assert "pdf-tools" not in names  # shares no word
+
+
+async def test_a_long_request_is_reduced_to_its_topics(world) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    page = await catalog.list(
+        ALICE,
+        q="I want skills to start a new project in python and svelte with the best practices, logging, performance",
+        sort="relevance",
+    )
+
+    assert page.match == "any"
+    assert {i.display_name for i in page.items} >= {"py-service", "svelte-kit-app"}
+
+
+async def test_the_terms_that_were_searched_are_reported(world) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    page = await catalog.list(ALICE, q="the Python and logging")
+
+    assert page.terms == ("python", "logg")
+
+
+async def test_relevance_puts_a_name_match_before_a_description_match(world) -> None:
+    catalog, _ = world
+    await _add(catalog, "zeta", "Helps with docker builds")
+    await _add(catalog, "docker", "Containers")
+
+    items = (await catalog.list(ALICE, q="docker", sort="relevance")).items
+
+    assert [i.display_name for i in items] == ["docker", "zeta"]
+
+
+async def test_relevance_without_a_query_falls_back_to_name_order(world) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    items = (await catalog.list(ALICE, sort="relevance")).items
+
+    assert [i.display_name for i in items] == sorted(i.display_name for i in items)
+
+
+async def test_a_blank_or_wildcard_only_query_still_matches_nothing_or_everything_as_before(
+    world,
+) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    assert (await catalog.list(ALICE, q="   ")).total == 4
+    assert (await catalog.list(ALICE, q="%")).total == 0
+
+
+async def test_facet_counts_follow_the_same_word_matching(world) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    facets = await catalog.facets(ALICE, q="software engineering")
+
+    assert facets.total == 1
+
+
+async def test_word_search_stays_owner_scoped(world) -> None:
+    catalog, _ = world
+    await _words_world(catalog)
+
+    assert (await catalog.list(BOB, q="python")).total == 0

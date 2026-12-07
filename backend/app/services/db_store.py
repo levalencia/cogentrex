@@ -1026,6 +1026,35 @@ class SkillCatalogRow(Base):
     source_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
+class SkillCatalogEmbeddingRow(Base):
+    """One vector per catalog entry per embedding model (migration 20260930_33).
+
+    Separate from ``skill_embeddings``, which belongs to installed revisions: a catalog entry may
+    never be installed, and 5,000 imported entries must be searchable by meaning without installing
+    any of them. ``text_hash`` is the hash of the exact text embedded, so a stale vector is
+    detected.
+    """
+
+    __tablename__ = "skill_catalog_embeddings"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "catalog_id"],
+            ["skill_catalog.owner_id", "skill_catalog.catalog_id"],
+            ondelete="CASCADE",
+            name="fk_skill_catalog_embedding_entry",
+        ),
+        CheckConstraint("dimensions >= 1", name="ck_skill_catalog_embedding_dimensions"),
+        Index("ix_skill_catalog_embeddings_owner_model", "owner_id", "model"),
+    )
+    owner_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    catalog_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model: Mapped[str] = mapped_column(String(128), primary_key=True)
+    dimensions: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding_json: Mapped[str] = mapped_column(Text, nullable=False)
+    text_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class SkillSourceRow(Base):
     """A registered GitHub repository: where to look, never a statement of trust (migration 32)."""
 
@@ -1430,8 +1459,8 @@ class DatabaseStore:
                 revisions = tuple(result.scalars())
             except Exception as exc:
                 raise RuntimeError("database schema is not managed by Alembic") from exc
-        if revisions != ("20260930_32",):
-            raise RuntimeError("database schema is not at expected Alembic head 20260930_32")
+        if revisions != ("20260930_33",):
+            raise RuntimeError("database schema is not at expected Alembic head 20260930_33")
         logger.info("database_schema_verified", alembic_revision=revisions[0])
 
     @property

@@ -105,7 +105,7 @@ def test_the_new_revision_follows_the_previous_head(tmp_path: Path, monkeypatch)
 
     script = ScriptDirectory.from_config(config)
     assert script.get_revision(NEW).down_revision == PREVIOUS
-    assert script.get_heads() == [NEW]
+    assert NEW in {r.revision for r in script.walk_revisions()}  # later revisions build on it
 
 
 def test_upgrade_creates_the_table_and_the_column_and_downgrade_removes_them(

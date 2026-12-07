@@ -11,6 +11,8 @@ import {
   buildCatalogQuery,
   deleteSource,
   describeSync,
+  sharedNames,
+  shortPath,
   isValidRepo,
   listSources,
   relativeTime,
@@ -28,6 +30,9 @@ import {
   getEntry,
   getRequirements,
   listCatalog,
+  getIndexStatus,
+  indexBatch,
+  describeSearch,
   listTags,
   promoteEntry,
   provenanceLine,
@@ -131,7 +136,7 @@ describe('listCatalog', () => {
   it('survives a malformed body without throwing a TypeError', async () => {
     fetchMock.mockResolvedValue(json({ unexpected: true }));
 
-    expect(await listCatalog({})).toEqual({ items: [], total: 0, limit: 25, offset: 0 });
+    expect(await listCatalog({})).toEqual({ items: [], total: 0, limit: 25, offset: 0, terms: [], match: '', mode: 'words', fallbackReason: null });
   });
 
   it('reports a server failure with its status code', async () => {
@@ -336,7 +341,7 @@ describe('buildCatalogQuery: source and sort', () => {
   });
 
   it('offers exactly the sorts the server accepts, each with a label', () => {
-    expect(SORT_OPTIONS.map((o) => o.value)).toEqual(['name', '-name', 'source', '-source', 'status', 'imported', '-imported']);
+    expect(SORT_OPTIONS.map((o) => o.value)).toEqual(['relevance', 'name', '-name', 'source', '-source', 'status', 'imported', '-imported']);
     expect(SORT_OPTIONS.every((o) => o.label.length > 0)).toBe(true);
   });
 });
@@ -667,5 +672,145 @@ describe('suggested sources', () => {
     fetchMock.mockResolvedValue(json({ detail: 'x' }, 403));
 
     await expect(addSuggestedSources()).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('rate limit', () => {
+  it('turns a 429 into a plain message with the wait time', async () => {
+    const { listSources } = await import('./skills-admin');
+    const { authenticatedFetch } = await import('$lib/auth');
+    vi.mocked(authenticatedFetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { error: 'rate_limit_exceeded', message: 'Request rate limit exceeded', retry_after: 17 } }), { status: 429 }),
+    );
+
+    await expect(listSources()).rejects.toMatchObject({ status: 429, message: expect.stringContaining('17 seconds') });
+  });
+});
+
+describe('search mode and relevance', () => {
+  it('sends the mode only when it is not the default', () => {
+    expect(buildCatalogQuery({ q: 'python', mode: 'semantic' })).toContain('mode=semantic');
+    expect(buildCatalogQuery({ q: 'python', mode: 'words' })).not.toContain('mode=');
+    expect(buildCatalogQuery({ q: 'python' })).not.toContain('mode=');
+  });
+
+  it('does not send a mode without a query, because there is nothing to rank', () => {
+    expect(buildCatalogQuery({ mode: 'semantic' })).not.toContain('mode=');
+  });
+
+  it('accepts relevance as a sort', () => {
+    expect(buildCatalogQuery({ q: 'x', sort: 'relevance' })).toContain('sort=relevance');
+  });
+
+  it('offers relevance first in the sort options', () => {
+    expect(SORT_OPTIONS[0].value).toBe('relevance');
+  });
+
+  it('reads how the server understood the query', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json({ items: [], total: 0, limit: 25, offset: 0, terms: ['python'], match: 'any', mode: 'words', fallback_reason: null }),
+    );
+
+    const page = await listCatalog({ q: 'python' });
+
+    expect(page.terms).toEqual(['python']);
+    expect(page.match).toBe('any');
+    expect(page.mode).toBe('words');
+    expect(page.fallbackReason).toBeNull();
+  });
+
+  it('defaults the new fields when an older server does not send them', async () => {
+    fetchMock.mockResolvedValueOnce(json({ items: [], total: 0, limit: 25, offset: 0 }));
+
+    const page = await listCatalog({});
+
+    expect(page.terms).toEqual([]);
+    expect(page.match).toBe('');
+    expect(page.mode).toBe('words');
+    expect(page.fallbackReason).toBeNull();
+  });
+});
+
+describe('describeSearch', () => {
+  const page = (over: object) => ({ items: [], total: 3, limit: 25, offset: 0, terms: [], match: '', mode: 'words' as const, fallbackReason: null, ...over });
+
+  it('says nothing without a query', () => {
+    expect(describeSearch(page({}), '')).toBe('');
+  });
+
+  it('says every word matched', () => {
+    expect(describeSearch(page({ terms: ['python', 'logg'], match: 'all' }), 'python logging')).toBe('Every word matched: python, logg.');
+  });
+
+  it('says it fell back to the best partial matches', () => {
+    expect(describeSearch(page({ terms: ['python', 'svelte'], match: 'any' }), 'x')).toBe('No skill has every word, so these match some of: python, svelte. Best first.');
+  });
+
+  it('says what was found by meaning', () => {
+    expect(describeSearch(page({ mode: 'semantic' }), 'x')).toBe('Ranked by meaning, closest first.');
+  });
+
+  it('explains each reason the meaning search was not used', () => {
+    expect(describeSearch(page({ fallbackReason: 'not_indexed' }), 'x')).toContain('not indexed yet');
+    expect(describeSearch(page({ fallbackReason: 'no_real_provider' }), 'x')).toContain('real embedding provider');
+    expect(describeSearch(page({ fallbackReason: 'no_close_match' }), 'x')).toContain('found nothing close enough');
+  });
+});
+
+describe('the meaning index', () => {
+  it('reads the cost without spending anything', async () => {
+    fetchMock.mockResolvedValueOnce(json({ total: 5670, indexed: 0, pending: 5670, characters: 900000, approx_tokens: 300000, model: 'm', usable: true }));
+
+    const status = await getIndexStatus();
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/skills-admin/catalog/index');
+    expect(status.pending).toBe(5670);
+    expect(status.approxTokens).toBe(300000);
+    expect(status.usable).toBe(true);
+  });
+
+  it('indexes one bounded batch', async () => {
+    fetchMock.mockResolvedValueOnce(json({ embedded: 100, failed: 0, remaining: 5570 }));
+
+    const report = await indexBatch(100);
+
+    const [url, init] = fetchMock.mock.calls.at(-1)!;
+    expect(url).toBe('/api/skills-admin/catalog/index');
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ limit: 100 });
+    expect(report).toEqual({ embedded: 100, failed: 0, remaining: 5570 });
+  });
+
+  it('turns a refusal into the server message', async () => {
+    fetchMock.mockResolvedValueOnce(json({ detail: { code: 'no_real_provider', message: 'needs a real provider' } }, 409));
+
+    await expect(indexBatch(10)).rejects.toThrow('needs a real provider');
+  });
+});
+
+describe('sharedNames and shortPath: telling same-named skills apart', () => {
+  const it1 = (id: string, name: string, path = 'a/SKILL.md', repo = 'o/r') =>
+    ({ catalog_id: id, display_name: name, path, repo }) as never;
+
+  it('lists a name only when two different entries carry it', () => {
+    const items = [it1('1', 'clean-architecture', 'x/SKILL.md'), it1('2', 'clean-architecture', 'y/SKILL.md'), it1('3', 'pdf')];
+    expect([...sharedNames(items)]).toEqual(['clean-architecture']);
+  });
+
+  it('ignores the case of the name', () => {
+    expect(sharedNames([it1('1', 'Foo'), it1('2', 'foo', 'b/SKILL.md')]).size).toBe(1);
+  });
+
+  it('does not count the same entry twice', () => {
+    expect(sharedNames([it1('1', 'foo'), it1('1', 'foo')]).size).toBe(0);
+  });
+
+  it('is empty for an empty list', () => {
+    expect(sharedNames([]).size).toBe(0);
+  });
+
+  it('shortPath drops the file name and keeps the folder', () => {
+    expect(shortPath('skills/clean-architecture-nestjs/SKILL.md')).toBe('skills/clean-architecture-nestjs');
+    expect(shortPath('SKILL.md')).toBe('(repository root)');
+    expect(shortPath('a/b/skill.md')).toBe('a/b');
   });
 });

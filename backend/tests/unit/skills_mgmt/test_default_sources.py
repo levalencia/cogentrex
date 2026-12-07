@@ -73,6 +73,33 @@ def test_every_suggestion_says_why_it_is_there() -> None:
         assert 10 <= len(item.why) <= 200, item.repo
 
 
+# Names verified against the GitHub API on 2026-12-05: these repositories were renamed (the old name answers
+# 301, which the fetcher refuses on purpose) or have a non-"main" default branch.
+RENAMED_AWAY = {"k-dense-ai/claude-scientific-skills", "affaan-m/everything-claude-code"}
+TOO_LARGE_FOR_THE_DOWNLOAD_CAP = {
+    "github/awesome-copilot",  # ~146 MB
+    "k-dense-ai/scientific-agent-skills",  # ~471 MB
+}  # the cap is 60 MB
+
+
+def test_no_suggestion_uses_a_name_that_github_now_redirects() -> None:
+    names = {item.repo.lower() for item in DEFAULT_SOURCES}
+
+    assert not names & RENAMED_AWAY
+
+
+def test_no_suggestion_is_larger_than_the_download_cap() -> None:
+    names = {item.repo.lower() for item in DEFAULT_SOURCES}
+
+    assert not names & TOO_LARGE_FOR_THE_DOWNLOAD_CAP
+
+
+def test_composio_uses_its_real_default_branch_master() -> None:
+    by_name = {item.repo: item for item in DEFAULT_SOURCES}
+
+    assert by_name["ComposioHQ/awesome-claude-skills"].ref == "master"
+
+
 def test_the_default_branch_is_main_unless_the_repository_uses_master() -> None:
     for item in DEFAULT_SOURCES:
         assert item.ref in {"main", "master"}, (item.repo, item.ref)

@@ -137,7 +137,16 @@ def test_an_anonymous_caller_gets_401(tmp_path: Path, method: str, path: str) ->
 def test_an_empty_catalog_lists_nothing(client: TestClient) -> None:
     body = client.get(BASE + "/catalog").json()
 
-    assert body == {"items": [], "total": 0, "limit": 25, "offset": 0}
+    assert body == {
+        "items": [],
+        "total": 0,
+        "limit": 25,
+        "offset": 0,
+        "terms": [],
+        "match": "",
+        "mode": "words",
+        "fallback_reason": None,
+    }
 
 
 def test_the_list_shows_what_was_imported_without_the_body(client: TestClient) -> None:
@@ -742,3 +751,188 @@ def test_a_403_is_logged_as_a_denied_access_attempt(tmp_path: Path) -> None:
             c.get(BASE + "/catalog", headers=ordinary)
 
         assert not any("skill_md" in repr(e) for e in logs)
+
+
+def test_the_list_reports_how_the_text_query_was_understood(client: TestClient) -> None:
+    _seed(client, _skill("python-service", extra="tags: [python, logging]\n"))
+    _seed(client, _skill("svelte-app", extra="tags: [svelte]\n"))
+
+    body = client.get(BASE + "/catalog?q=python+svelte+kubernetes&sort=relevance").json()
+
+    assert body["match"] == "any"
+    assert body["terms"] == ["python", "svelte", "kubernet"]  # the stems that were searched
+    assert {i["display_name"] for i in body["items"]} == {"python-service", "svelte-app"}
+
+
+def test_a_query_every_word_of_which_matches_one_skill_is_reported_as_all(
+    client: TestClient,
+) -> None:
+    _seed(client, _skill("python-service", extra="tags: [python, logging]\n"))
+    _seed(client, _skill("svelte-app", extra="tags: [svelte]\n"))
+
+    body = client.get(BASE + "/catalog?q=python+logging").json()
+
+    assert body["match"] == "all"
+    assert [i["display_name"] for i in body["items"]] == ["python-service"]
+
+
+def test_without_a_query_the_list_reports_no_match_mode(client: TestClient) -> None:
+    body = client.get(BASE + "/catalog").json()
+
+    assert body["terms"] == [] and body["match"] == ""
+
+
+def test_relevance_is_an_accepted_sort(client: TestClient) -> None:
+    assert client.get(BASE + "/catalog?sort=relevance").status_code == 200
+    assert client.get(BASE + "/catalog?sort=bogus").status_code == 422
+
+
+# ---- semantic search: estimate first, index in batches, rank by meaning ---------------------------------------
+
+
+class _Topics:
+    """A scripted embedding provider: python / svelte / other, so the ranking is exact and free."""
+
+    provider = "scripted"
+    model = "scripted-3d"
+    dimensions = 3
+
+    def __init__(self, mock: bool = False) -> None:
+        self.calls = 0
+        self.capability = type("Cap", (), {"mock": mock})()
+
+    @staticmethod
+    def _v(text: str) -> list[float]:
+        t = text.lower()
+        if "python" in t or "fastapi" in t:
+            return [1.0, 0.0, 0.0]
+        if "svelte" in t:
+            return [0.0, 1.0, 0.0]
+        return [0.0, 0.0, 0.0]
+
+    async def embed(self, text: str) -> list[float]:
+        return (await self.embed_batch([text]))[0]
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
+        return [self._v(t) for t in texts]
+
+
+def _with_topics(client: TestClient, mock: bool = False) -> _Topics:
+    from app.skills.catalog_vectors import CatalogVectorIndex
+
+    provider = _Topics(mock=mock)
+    client.app.state.catalog_vectors = CatalogVectorIndex(
+        client.app.state.conversations.session_factory, provider
+    )
+    return provider
+
+
+def _seed_topics(client: TestClient) -> None:
+    _seed(client, _skill("fastapi-service", extra="tags: [python]\n"))
+    _seed(client, _skill("svelte-app", extra="tags: [svelte]\n"))
+    _seed(client, _skill("poetry", extra="tags: [poems]\n"))
+
+
+def test_the_index_status_reports_the_cost_and_calls_no_provider(client: TestClient) -> None:
+    provider = _with_topics(client)
+    _seed_topics(client)
+
+    body = client.get(BASE + "/catalog/index").json()
+
+    assert body["total"] == 3 and body["pending"] == 3 and body["indexed"] == 0
+    assert body["approx_tokens"] > 0 and body["usable"] is True
+    assert provider.calls == 0
+
+
+def test_indexing_a_batch_embeds_that_many_and_reports_what_is_left(client: TestClient) -> None:
+    provider = _with_topics(client)
+    _seed_topics(client)
+
+    body = client.post(BASE + "/catalog/index", json={"limit": 2}).json()
+
+    assert body == {"embedded": 2, "failed": 0, "remaining": 1}
+    assert provider.calls == 1
+
+
+def test_indexing_with_a_mock_provider_refuses_to_pretend(client: TestClient) -> None:
+    _with_topics(client, mock=True)
+    _seed_topics(client)
+
+    response = client.post(BASE + "/catalog/index", json={"limit": 10})
+
+    assert response.status_code == 409
+    assert "real embedding provider" in response.json()["detail"]["message"]
+
+
+def test_the_batch_size_is_bounded(client: TestClient) -> None:
+    _with_topics(client)
+
+    assert client.post(BASE + "/catalog/index", json={"limit": 0}).status_code == 422
+    assert client.post(BASE + "/catalog/index", json={"limit": 501}).status_code == 422
+
+
+def test_the_semantic_mode_puts_the_skill_about_the_topic_first(client: TestClient) -> None:
+    _with_topics(client)
+    _seed_topics(client)
+    client.post(BASE + "/catalog/index", json={"limit": 10})
+
+    body = client.get(BASE + "/catalog?q=I+need+a+python+api&mode=semantic").json()
+
+    assert body["mode"] == "semantic"
+    assert body["items"][0]["display_name"] == "fastapi-service"
+    assert body["items"][0]["similarity"] == pytest.approx(1.0)
+
+
+def test_the_semantic_mode_falls_back_to_words_and_says_so_when_there_is_no_index(
+    client: TestClient,
+) -> None:
+    _with_topics(client)
+    _seed_topics(client)
+
+    body = client.get(BASE + "/catalog?q=python&mode=semantic").json()
+
+    assert body["mode"] == "words"
+    assert body["fallback_reason"] == "not_indexed"
+    assert [i["display_name"] for i in body["items"]] == ["fastapi-service"]
+
+
+def test_the_semantic_mode_falls_back_when_the_provider_is_a_mock(client: TestClient) -> None:
+    _with_topics(client, mock=True)
+    _seed_topics(client)
+
+    body = client.get(BASE + "/catalog?q=python&mode=semantic").json()
+
+    assert body["mode"] == "words" and body["fallback_reason"] == "no_real_provider"
+
+
+def test_the_default_mode_is_words_and_never_calls_the_provider(client: TestClient) -> None:
+    provider = _with_topics(client)
+    _seed_topics(client)
+
+    body = client.get(BASE + "/catalog?q=python").json()
+
+    assert body["mode"] == "words" and body["fallback_reason"] is None
+    assert provider.calls == 0
+
+
+def test_the_semantic_mode_keeps_the_other_filters(client: TestClient) -> None:
+    _with_topics(client)
+    _seed_topics(client)
+    client.post(BASE + "/catalog/index", json={"limit": 10})
+
+    body = client.get(BASE + "/catalog?q=python&mode=semantic&status=blocked").json()
+
+    assert body["total"] == 0 and body["items"] == []
+
+
+def test_an_unknown_mode_is_a_422(client: TestClient) -> None:
+    assert client.get(BASE + "/catalog?q=x&mode=psychic").status_code == 422
+
+
+def test_index_routes_are_admin_only(client: TestClient) -> None:
+    _with_topics(client)
+    other = _register(client, "plain-user")
+
+    assert client.get(BASE + "/catalog/index", headers=other).status_code == 403
+    assert client.post(BASE + "/catalog/index", json={"limit": 5}, headers=other).status_code == 403

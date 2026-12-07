@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.services.db_store import (
@@ -34,6 +34,7 @@ from app.skills.importer.normalize import ImportedSkill
 from app.skills.importer.scanner import ScanReport, Verdict
 from app.skills.parser import SkillParseError, parse_skill_markdown
 from app.skills.persistence import SkillConflictError, SkillRepository
+from app.skills.query_terms import terms_of
 
 logger = _logger
 
@@ -113,6 +114,11 @@ class CatalogPage:
     total: int
     limit: int
     offset: int
+    # How the text query was understood: the words searched and whether every word had to match
+    # ("all"), the best partial matches were taken ("any"), or there was no usable word ("none").
+    # Empty when there was no text query.
+    terms: tuple[str, ...] = ()
+    match: str = ""
 
 
 _STATUS_NAMES = ("imported", "needs_review", "blocked", "verified", "installed")
@@ -239,10 +245,12 @@ _SORTS: dict[str, tuple] = {
 
 def _ordering(sort: str) -> tuple:
     """A sort name is looked up here and NEVER interpolated: an unknown name is refused."""
+    if sort == "relevance":
+        return _SORTS["name"]  # the name order is the tie-break and the no-query order
     try:
         return _SORTS[sort]
     except (KeyError, TypeError):
-        raise CatalogError(f"sort must be one of: {', '.join(_SORTS)}") from None
+        raise CatalogError(f"sort must be one of: relevance, {', '.join(_SORTS)}") from None
 
 
 def _like(text: str) -> str:
@@ -250,12 +258,65 @@ def _like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+@dataclass(frozen=True, slots=True)
+class _Search:
+    """A text query after it was reduced to words and a matching mode."""
+
+    terms: tuple[str, ...]
+    match: str  # "all", "any" or "none"
+
+
+def _term_hit(term: str, owner_id_col, catalog_id_col):
+    """One word matches a skill when it is in the name, the description or a tag."""
+    pattern = f"%{_like(term)}%"
+    in_name = func.lower(SkillCatalogRow.display_name).like(pattern, escape="\\")
+    in_description = func.lower(SkillCatalogRow.description).like(pattern, escape="\\")
+    in_tag = (
+        select(SkillCatalogTagRow.tag)
+        .where(
+            SkillCatalogTagRow.owner_id == owner_id_col,
+            SkillCatalogTagRow.catalog_id == catalog_id_col,
+            func.lower(SkillCatalogTagRow.tag).like(pattern, escape="\\"),
+        )
+        .exists()
+    )
+    return in_name, in_description, in_tag
+
+
+def _text_condition(search: _Search):
+    if search.match == "none":
+        return false()
+    hits = []
+    for term in search.terms:
+        name, description, tag = _term_hit(
+            term, SkillCatalogRow.owner_id, SkillCatalogRow.catalog_id
+        )
+        hits.append(or_(name, description, tag))
+    return and_(*hits) if search.match == "all" else or_(*hits)
+
+
+def _relevance(search: _Search):
+    """A name match is worth most, then a tag, then the description; summed over the words."""
+    score = 0
+    for term in search.terms:
+        name, description, tag = _term_hit(
+            term, SkillCatalogRow.owner_id, SkillCatalogRow.catalog_id
+        )
+        score = (
+            score
+            + case((name, 3), else_=0)
+            + case((tag, 2), else_=0)
+            + case((description, 1), else_=0)
+        )
+    return score
+
+
 def _conditions(
     owner_id: str,
     *,
     status: str | None = None,
     source_id: str | None = None,
-    q: str | None = None,
+    search: _Search | None = None,
     tag: str | None = None,
     collection: str | None = None,
 ) -> list:
@@ -267,14 +328,8 @@ def _conditions(
         conditions.append(SkillCatalogRow.source_id.is_(None))
     elif source_id:
         conditions.append(SkillCatalogRow.source_id == source_id)
-    if q and q.strip():
-        pattern = f"%{_like(q.strip().lower())}%"
-        conditions.append(
-            or_(
-                func.lower(SkillCatalogRow.display_name).like(pattern, escape="\\"),
-                func.lower(SkillCatalogRow.description).like(pattern, escape="\\"),
-            )
-        )
+    if search is not None:
+        conditions.append(_text_condition(search))
     for wanted, origin in ((tag, None), (collection, "collection")):
         if not wanted:
             continue
@@ -414,71 +469,52 @@ class CatalogRepository:
             )
             return [(r.tag, r.origin) for r in rows]
 
-    async def list(
-        self,
-        owner_id: str,
-        *,
-        limit: int = 25,
-        offset: int = 0,
-        tag: str | None = None,
-        collection: str | None = None,
-        status: str | None = None,
-        q: str | None = None,
-        source_id: str | None = None,
-        sort: str = "name",
-    ) -> CatalogPage:
-        order = _ordering(sort)
-        if not 1 <= limit <= MAX_PAGE:
-            raise CatalogError(f"limit must be between 1 and {MAX_PAGE}")
-        if offset < 0:
-            raise CatalogError("offset must not be negative")
-        conditions = _conditions(
-            owner_id, status=status, source_id=source_id, q=q, tag=tag, collection=collection
-        )
+    async def _search(self, owner_id: str, q: str | None) -> _Search | None:
+        """Understand a text query: its words, and whether some skill holds every one of them.
+
+        The mode is decided over the owner's whole catalog, not over the other filters, so the list
+        and the facet counts always agree on how the same query was read.
+        """
+        if not q or not q.strip():
+            return None
+        terms = tuple(terms_of(q))
+        if not terms:
+            return _Search((), "none")  # only wildcards or symbols: matches nothing, as before
+        everyone = _Search(terms, "all")
         async with self._sessions() as session:
-            total = await session.scalar(
-                select(func.count()).select_from(SkillCatalogRow).where(*conditions)
+            found = await session.scalar(
+                select(SkillCatalogRow.catalog_id)
+                .where(SkillCatalogRow.owner_id == owner_id, _text_condition(everyone))
+                .limit(1)
             )
-            rows = list(
-                await session.scalars(
-                    select(SkillCatalogRow)
-                    .outerjoin(
-                        SkillSourceRow,
-                        and_(
-                            SkillSourceRow.owner_id == SkillCatalogRow.owner_id,
-                            SkillSourceRow.id == SkillCatalogRow.source_id,
-                        ),
-                    )
-                    .where(*conditions)
-                    .order_by(*order)
-                    .limit(limit)
-                    .offset(offset)
-                )
-            )
-            source_repos = dict(
-                (
-                    await session.execute(
-                        select(SkillSourceRow.id, SkillSourceRow.repo).where(
-                            SkillSourceRow.owner_id == owner_id,
-                            SkillSourceRow.id.in_(
-                                {r.source_id for r in rows if r.source_id} or {""}
-                            ),
-                        )
-                    )
-                ).all()
-            )
-            tag_rows = (
+        return everyone if found is not None else _Search(terms, "any")
+
+    async def _summaries(
+        self, session: AsyncSession, owner_id: str, rows: list[Any]
+    ) -> list[CatalogSummary]:
+        """List-sized summaries (never the skill text) for already-selected rows, in their order."""
+        source_repos = dict(
+            (
                 await session.execute(
-                    select(SkillCatalogTagRow.catalog_id, SkillCatalogTagRow.tag).where(
-                        SkillCatalogTagRow.owner_id == owner_id,
-                        SkillCatalogTagRow.catalog_id.in_([r.catalog_id for r in rows] or [""]),
+                    select(SkillSourceRow.id, SkillSourceRow.repo).where(
+                        SkillSourceRow.owner_id == owner_id,
+                        SkillSourceRow.id.in_({r.source_id for r in rows if r.source_id} or {""}),
                     )
                 )
             ).all()
+        )
+        tag_rows = (
+            await session.execute(
+                select(SkillCatalogTagRow.catalog_id, SkillCatalogTagRow.tag).where(
+                    SkillCatalogTagRow.owner_id == owner_id,
+                    SkillCatalogTagRow.catalog_id.in_([r.catalog_id for r in rows] or [""]),
+                )
+            )
+        ).all()
         by_entry: dict[str, set[str]] = {}
         for catalog_id, tag_name in tag_rows:
             by_entry.setdefault(catalog_id, set()).add(tag_name)
-        items = []
+        items: list[CatalogSummary] = []
         for r in rows:
             needs = json.loads(r.needs_json)
             items.append(
@@ -500,7 +536,100 @@ class CatalogRepository:
                     source_repo=source_repos.get(r.source_id) if r.source_id else None,
                 )
             )
-        return CatalogPage(tuple(items), int(total or 0), limit, offset)
+        return items
+
+    async def list_by_ids(
+        self,
+        owner_id: str,
+        catalog_ids: list[str],
+        *,
+        limit: int = 25,
+        offset: int = 0,
+        tag: str | None = None,
+        collection: str | None = None,
+        status: str | None = None,
+        source_id: str | None = None,
+    ) -> CatalogPage:
+        """The entries among ``catalog_ids`` that pass the other filters, in the order given.
+
+        Used by meaning-based search: the vector index chooses WHICH entries are close, and every
+        other filter still applies, so a semantic search can never reveal an entry the plain list
+        would hide. ``total`` counts the matches before paging.
+        """
+        if not 1 <= limit <= MAX_PAGE:
+            raise CatalogError(f"limit must be between 1 and {MAX_PAGE}")
+        if offset < 0:
+            raise CatalogError("offset must not be negative")
+        position = {cid: n for n, cid in enumerate(catalog_ids)}
+        conditions = _conditions(
+            owner_id, status=status, source_id=source_id, tag=tag, collection=collection
+        )
+        conditions.append(SkillCatalogRow.catalog_id.in_(list(position) or [""]))
+        async with self._sessions() as session:
+            rows = list(await session.scalars(select(SkillCatalogRow).where(*conditions)))
+            rows.sort(key=lambda r: position[r.catalog_id])
+            window = rows[offset : offset + limit]
+            items = await self._summaries(session, owner_id, window)
+        return CatalogPage(tuple(items), len(rows), limit, offset)
+
+    async def list(
+        self,
+        owner_id: str,
+        *,
+        limit: int = 25,
+        offset: int = 0,
+        tag: str | None = None,
+        collection: str | None = None,
+        status: str | None = None,
+        q: str | None = None,
+        source_id: str | None = None,
+        sort: str = "name",
+    ) -> CatalogPage:
+        order = _ordering(sort)
+        if not 1 <= limit <= MAX_PAGE:
+            raise CatalogError(f"limit must be between 1 and {MAX_PAGE}")
+        if offset < 0:
+            raise CatalogError("offset must not be negative")
+        search = await self._search(owner_id, q)
+        if sort == "relevance" and search is not None and search.terms:
+            order = (_relevance(search).desc(), *order)
+        conditions = _conditions(
+            owner_id,
+            status=status,
+            source_id=source_id,
+            search=search,
+            tag=tag,
+            collection=collection,
+        )
+        async with self._sessions() as session:
+            total = await session.scalar(
+                select(func.count()).select_from(SkillCatalogRow).where(*conditions)
+            )
+            rows = list(
+                await session.scalars(
+                    select(SkillCatalogRow)
+                    .outerjoin(
+                        SkillSourceRow,
+                        and_(
+                            SkillSourceRow.owner_id == SkillCatalogRow.owner_id,
+                            SkillSourceRow.id == SkillCatalogRow.source_id,
+                        ),
+                    )
+                    .where(*conditions)
+                    .order_by(*order)
+                    .limit(limit)
+                    .offset(offset)
+                )
+            )
+            items = await self._summaries(session, owner_id, rows)
+        return CatalogPage(
+            tuple(items),
+            int(total or 0),
+            limit,
+            offset,
+            terms=search.terms if search else (),
+            match=search.match if search else "",
+        )
 
     async def facets(
         self,
@@ -517,7 +646,7 @@ class CatalogRepository:
         Standard faceting: each facet is counted with every OTHER filter applied but not its own,
         so choosing a status never makes the other status chips read 0.
         """
-        base = {"q": q, "tag": tag, "collection": collection}
+        base = {"search": await self._search(owner_id, q), "tag": tag, "collection": collection}
         status_where = _conditions(owner_id, source_id=source_id, **base)
         source_where = _conditions(owner_id, status=status, **base)
         total_where = _conditions(owner_id, status=status, source_id=source_id, **base)

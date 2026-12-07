@@ -12,6 +12,8 @@ export type NeedState = 'ready' | 'missing' | 'blocked' | 'unavailable';
 export type Verdict = 'pass' | 'warn' | 'dangerous';
 
 export type CatalogItem = {
+  /** 0 to 1, present only on results ranked by meaning. */
+  similarity?: number;
   catalog_id: string;
   display_name: string;
   description: string;
@@ -29,7 +31,22 @@ export type CatalogItem = {
   source_repo: string | null;
 };
 
-export type CatalogPage = { items: CatalogItem[]; total: number; limit: number; offset: number };
+export type SearchMode = 'words' | 'semantic';
+export type FallbackReason = 'not_indexed' | 'no_real_provider' | 'no_close_match';
+export type CatalogPage = {
+  items: CatalogItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  /** The stems that were searched (filler removed). Empty without a text query. */
+  terms: string[];
+  /** `all`: every word matched; `any`: best partial matches; `none`: no usable word; empty: no query. */
+  match: string;
+  /** How the results were ordered. `semantic` only when the meaning index was really used. */
+  mode: SearchMode;
+  /** Why a meaning search fell back to words, or null. */
+  fallbackReason: FallbackReason | null;
+};
 export type TagCount = { tag: string; count: number };
 
 export type Finding = {
@@ -112,12 +129,14 @@ export type CatalogFilters = {
   /** A source id, or `none` for entries that came from the command line. */
   sourceId?: string;
   sort?: SortName;
+  mode?: SearchMode;
 };
 
-export type SortName = 'name' | '-name' | 'source' | '-source' | 'status' | 'imported' | '-imported';
+export type SortName = 'relevance' | 'name' | '-name' | 'source' | '-source' | 'status' | 'imported' | '-imported';
 
 /** What the page offers. The server accepts one more (`-status`), which the page does not need. */
 export const SORT_OPTIONS: { value: SortName; label: string }[] = [
+  { value: 'relevance', label: 'Best match first' },
   { value: 'name', label: 'Name A to Z' },
   { value: '-name', label: 'Name Z to A' },
   { value: 'source', label: 'Source A to Z' },
@@ -178,6 +197,7 @@ export function buildCatalogQuery(filters: CatalogFilters): string {
   add('q', filters.q);
   add('source_id', filters.sourceId);
   if (filters.sort && filters.sort !== 'name' && SORT_VALUES.has(filters.sort)) params.push(`sort=${encodeURIComponent(filters.sort)}`);
+  if (filters.mode === 'semantic' && (filters.q ?? '').trim()) params.push('mode=semantic');
   return params.join('&');
 }
 
@@ -185,6 +205,16 @@ async function failure(response: Response, what: string): Promise<SkillsAdminErr
   if (response.status === 403)
     return new SkillsAdminError('Only an administrator can manage skills.', 403);
   if (response.status === 404) return new SkillsAdminError(`${what}: not found.`, 404);
+  if (response.status === 429) {
+    const body = await response.json().catch(() => null);
+    const wait = Number(body?.detail?.retry_after ?? response.headers.get('Retry-After'));
+    const seconds = Number.isFinite(wait) && wait > 0 ? Math.ceil(wait) : 10;
+    return new SkillsAdminError(
+      `Too many requests too quickly. Wait ${seconds} seconds and try again.`,
+      429,
+      'rate_limit_exceeded',
+    );
+  }
   try {
     const body = await response.json();
     const detail = body?.detail;
@@ -215,7 +245,66 @@ export async function listCatalog(filters: CatalogFilters): Promise<CatalogPage>
     total: typeof body?.total === 'number' ? body.total : 0,
     limit: typeof body?.limit === 'number' ? body.limit : 25,
     offset: typeof body?.offset === 'number' ? body.offset : 0,
+    terms: Array.isArray(body?.terms) ? (body.terms as string[]) : [],
+    match: typeof body?.match === 'string' ? body.match : '',
+    mode: body?.mode === 'semantic' ? 'semantic' : 'words',
+    fallbackReason: typeof body?.fallback_reason === 'string' ? (body.fallback_reason as FallbackReason) : null,
   };
+}
+
+/** One sentence that says how a text query was read, so a surprising result is never a mystery. */
+export function describeSearch(page: CatalogPage, q: string): string {
+  if (!q.trim()) return '';
+  const why: Record<FallbackReason, string> = {
+    not_indexed: 'Meaning search is not indexed yet, so this used words. Open “Meaning index” to build it.',
+    no_real_provider: 'Meaning search needs a real embedding provider, so this used words.',
+    no_close_match: 'Meaning search found nothing close enough, so this used words.',
+  };
+  const lead = page.fallbackReason ? `${why[page.fallbackReason]} ` : '';
+  if (page.mode === 'semantic') return 'Ranked by meaning, closest first.';
+  if (page.match === 'all') return `${lead}Every word matched: ${page.terms.join(', ')}.`;
+  if (page.match === 'any')
+    return `${lead}No skill has every word, so these match some of: ${page.terms.join(', ')}. Best first.`;
+  if (page.match === 'none') return `${lead}There was no word to search for in that text.`;
+  return lead.trim();
+}
+
+export type IndexStatus = {
+  total: number;
+  indexed: number;
+  pending: number;
+  characters: number;
+  approxTokens: number;
+  model: string;
+  usable: boolean;
+};
+
+/** What building the meaning index would cost. The server calls no provider to answer this. */
+export async function getIndexStatus(): Promise<IndexStatus> {
+  const response = await authenticatedFetch(`${BASE}/catalog/index`);
+  if (!response.ok) throw await failure(response, 'Could not read the meaning index');
+  const b = await response.json().catch(() => ({}));
+  return {
+    total: Number(b?.total ?? 0),
+    indexed: Number(b?.indexed ?? 0),
+    pending: Number(b?.pending ?? 0),
+    characters: Number(b?.characters ?? 0),
+    approxTokens: Number(b?.approx_tokens ?? 0),
+    model: String(b?.model ?? ''),
+    usable: b?.usable === true,
+  };
+}
+
+/** Embed one bounded batch. This spends provider budget, so the page only calls it after a confirmation. */
+export async function indexBatch(limit: number): Promise<{ embedded: number; failed: number; remaining: number }> {
+  const response = await authenticatedFetch(`${BASE}/catalog/index`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ limit }),
+  });
+  if (!response.ok) throw await failure(response, 'Could not index the catalog');
+  const b = await response.json().catch(() => ({}));
+  return { embedded: Number(b?.embedded ?? 0), failed: Number(b?.failed ?? 0), remaining: Number(b?.remaining ?? 0) };
 }
 
 export type FacetCounts = {
@@ -437,9 +526,9 @@ export type SyncResult = {
 /** Plain words for every short code the server can record, so the page never shows `rate_limit`. */
 export const SOURCE_ERROR_LABEL: Record<string, string> = {
   network: 'could not reach GitHub',
-  http: 'GitHub refused the request',
+  http: 'GitHub refused the request (often a wrong branch name: check the branch)',
   rate_limit: 'GitHub rate limit reached, try again later',
-  redirect: 'GitHub tried to redirect the request, which is refused',
+  redirect: 'the repository was renamed or moved; add it again under its new name',
   too_large: 'the repository is larger than the download limit',
   files: 'the repository holds more files than the limit',
   unpacked: 'the repository unpacks beyond the size limit',
@@ -556,4 +645,27 @@ export function describeSync(s: Source, now: Date = new Date()): string {
     return `Sync failed: ${why}${last}`;
   }
   return `Synced ${relativeTime(s.last_synced_at, now)} at ${(s.last_commit ?? '').slice(0, 7)} · ${fmt(s.importable)} importable, ${fmt(s.skipped)} skipped`;
+}
+
+/**
+ * Names that more than one DIFFERENT catalog entry carries. The catalog keys entries by repository, path and
+ * file hash, never by name, so two skills can legitimately share a name (e.g. a NestJS and a Java
+ * `clean-architecture`). The card uses this to say so instead of looking like a duplicate.
+ */
+export function sharedNames(items: Pick<CatalogItem, 'catalog_id' | 'display_name'>[]): Set<string> {
+  const idsByName = new Map<string, Set<string>>();
+  for (const item of items) {
+    const key = item.display_name.toLowerCase();
+    const ids = idsByName.get(key) ?? new Set<string>();
+    ids.add(item.catalog_id);
+    idsByName.set(key, ids);
+  }
+  return new Set([...idsByName].filter(([, ids]) => ids.size > 1).map(([name]) => name));
+}
+
+/** The folder that holds a skill file, which is what tells same-named skills apart. */
+export function shortPath(path: string): string {
+  const parts = path.split('/');
+  parts.pop();
+  return parts.length ? parts.join('/') : '(repository root)';
 }

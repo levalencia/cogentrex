@@ -20,10 +20,16 @@ How the list was chosen (2026-12-05, from the GitHub API, not from memory):
   a clear licence.
 
 Not everything that qualified fits in 20. Left out for room, not for quality:
-``K-Dense-AI/claude-scientific-skills`` (177, science), ``stripe/ai`` (77),
-``netlify/context-and-tools`` (48), ``firecrawl/skills`` (37), ``langchain-ai/langchain-skills``
-(30), ``expo/skills`` (25), ``cloudflare/skills`` (24), ``supabase/agent-skills`` (2) and
+``K-Dense-AI/scientific-agent-skills`` (about 471 MB, over the download cap),
+``stripe/ai`` (77), ``langchain-ai/langchain-skills`` (30), ``expo/skills`` (25),
+``cloudflare/skills`` (24), ``supabase/agent-skills`` (2) and
 ``janestreet/agent_skills`` (1). They can still be added by hand.
+
+Corrected 2026-12-05 after a live sync: two entries had been renamed on GitHub (the old name
+answers 301 and the fetcher refuses redirects on purpose), ``ComposioHQ/awesome-claude-skills``
+uses ``master`` not ``main``, and ``github/awesome-copilot`` (about 146 MB) is over the 60 MB
+download cap, so it was replaced by ``netlify/context-and-tools``. It can still be added by hand
+once the cap is raised.
 
 Licences differ and some repositories declare none: the licence is shown per skill and a missing
 one is a warning, not a block. ``trailofbits/skills`` is CC-BY-SA-4.0 (share-alike); read it
@@ -54,24 +60,26 @@ DEFAULT_SOURCES: tuple[SuggestedSource, ...] = (
     # vendor and official
     SuggestedSource("huggingface/skills", "Hugging Face skills for models, datasets and evals."),
     SuggestedSource("microsoft/skills", "Microsoft skills, strong on Azure and AI services."),
-    SuggestedSource("github/awesome-copilot", "GitHub's collection of Copilot skills and prompts."),
+    SuggestedSource(
+        "netlify/context-and-tools", "Netlify skills for sites, functions and deploys."
+    ),
     SuggestedSource("getsentry/skills", "Sentry's skills for debugging and observability."),
     SuggestedSource("vercel-labs/agent-skills", "Vercel's skills for web apps and deployment."),
     SuggestedSource("trailofbits/skills", "Trail of Bits security-review skills (CC-BY-SA-4.0)."),
     # community collections with the most skills and a clear licence
     SuggestedSource("obra/superpowers", "A complete development methodology: plan, TDD, review."),
-    SuggestedSource(
-        "affaan-m/everything-claude-code", "The largest community set of coding skills."
-    ),
+    SuggestedSource("affaan-m/ECC", "The largest community set of coding skills."),
     SuggestedSource("alirezarezvani/claude-skills", "Broad engineering and product skill pack."),
     SuggestedSource("wshobson/agents", "Agents and skills for architecture, security and ops."),
-    SuggestedSource("K-Dense-AI/claude-scientific-skills", "Scientific and data-analysis skills."),
+    SuggestedSource("firecrawl/skills", "Firecrawl skills for web scraping and crawling."),
     SuggestedSource("cloudflare/skills", "Cloudflare skills for Workers, edge and networking."),
     SuggestedSource("stripe/ai", "Stripe's skills for payments integration."),
     SuggestedSource("langchain-ai/langchain-skills", "LangChain skills for agent and RAG work."),
     SuggestedSource("expo/skills", "Expo skills for React Native mobile apps."),
     SuggestedSource(
-        "ComposioHQ/awesome-claude-skills", "Large community set; no licence declared."
+        "ComposioHQ/awesome-claude-skills",
+        "Large community set; no licence declared.",
+        ref="master",
     ),
 )
 

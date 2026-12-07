@@ -24,6 +24,7 @@ from app.skills.catalog_repository import (
     CatalogRepository,
     NotPromotableError,
 )
+from app.skills.catalog_vectors import MAX_BATCH, CatalogVectorIndex
 from app.skills.default_sources import DEFAULT_SOURCES, find_suggestion
 from app.skills.facts import DEFAULT_NATIVE_TOOLS, build_project_facts
 from app.skills.importer.scanner import scan_bundle
@@ -45,7 +46,7 @@ ProjectId = Annotated[
 ]
 Status = Literal["imported", "needs_review", "blocked", "verified", "installed"]
 SortName = Literal[
-    "name", "-name", "source", "-source", "status", "-status", "imported", "-imported"
+    "name", "-name", "source", "-source", "status", "-status", "imported", "-imported", "relevance"
 ]
 
 
@@ -63,6 +64,10 @@ class Reason(BaseModel):
 
 def _catalog(request: Request) -> CatalogRepository:
     return cast(CatalogRepository, request.app.state.skill_catalog)
+
+
+def _vectors(request: Request) -> CatalogVectorIndex:
+    return cast(CatalogVectorIndex, request.app.state.catalog_vectors)
 
 
 async def _limit(request: Request, user: dict[str, Any], action: str) -> None:
@@ -132,29 +137,124 @@ async def list_catalog(
     q: str | None = Query(default=None, max_length=500),
     source_id: str | None = Query(default=None, min_length=1, max_length=64),
     sort: SortName = "name",
+    mode: Literal["words", "semantic"] = "words",
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     await _limit(request, user, "read")
-    page = await _catalog(request).list(
-        user["user_id"],
-        limit=limit,
-        offset=offset,
-        tag=tag,
-        collection=collection,
-        status=status,
-        q=q,
-        source_id=source_id,
-        sort=sort,
-    )
+    owner = user["user_id"]
+    semantic = mode == "semantic" and bool(q and q.strip())
+    fallback: str | None = None
+    similarity: dict[str, float] = {}
+    if semantic:
+        index = _vectors(request)
+        if not index.usable:
+            fallback = "no_real_provider"
+        else:
+            ranked = await index.rank(owner, q or "")
+            if ranked:
+                similarity = {m.catalog_id: m.similarity for m in ranked}
+            else:
+                fallback = (
+                    "not_indexed" if await index.indexed_count(owner) == 0 else "no_close_match"
+                )
+    if similarity:
+        # Meaning decides the order; the other filters still apply. The ranked ids are fetched
+        # in one query and the page is cut from that order.
+        page = await _catalog(request).list_by_ids(
+            owner,
+            list(similarity),
+            limit=limit,
+            offset=offset,
+            tag=tag,
+            collection=collection,
+            status=status,
+            source_id=source_id,
+        )
+        items = sorted(page.items, key=lambda i: -similarity.get(i.catalog_id, 0.0))
+        mode_used = "semantic"
+    else:
+        page = await _catalog(request).list(
+            owner,
+            limit=limit,
+            offset=offset,
+            tag=tag,
+            collection=collection,
+            status=status,
+            q=q,
+            source_id=source_id,
+            sort=sort,
+        )
+        items = list(page.items)
+        mode_used = "words"
     logger.info(
-        "skill_catalog_listed", owner=user["user_id"], total=page.total, returned=len(page.items)
+        "skill_catalog_listed",
+        owner=owner,
+        total=page.total,
+        returned=len(items),
+        mode=mode_used,
+        fallback=fallback,
     )
+    rows = []
+    for i in items:
+        row = _summary(i)
+        if mode_used == "semantic":
+            row["similarity"] = round(similarity.get(i.catalog_id, 0.0), 4)
+        rows.append(row)
     return {
-        "items": [_summary(i) for i in page.items],
+        "items": rows,
         "total": page.total,
         "limit": page.limit,
         "offset": page.offset,
+        "terms": list(page.terms),
+        "match": page.match,
+        "mode": mode_used,
+        "fallback_reason": fallback,
     }
+
+
+class IndexBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    limit: int = Field(default=100, ge=1, le=MAX_BATCH)
+
+
+@router.get("/catalog/index")
+async def catalog_index_status(
+    request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    """What indexing the catalog for meaning-based search would cost. Calls no provider."""
+    await _limit(request, user, "read")
+    estimate = await _vectors(request).estimate(user["user_id"])
+    return {
+        "total": estimate.total,
+        "indexed": estimate.indexed,
+        "pending": estimate.pending,
+        "characters": estimate.characters,
+        "approx_tokens": estimate.approx_tokens,
+        "model": estimate.model,
+        "usable": estimate.usable,
+    }
+
+
+@router.post("/catalog/index")
+async def catalog_index_batch(
+    body: IndexBatch, request: Request, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, int]:
+    """Embed at most ``limit`` entries that need a vector. Spends provider budget."""
+    await _limit(request, user, "write")
+    index = _vectors(request)
+    if not index.usable:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "no_real_provider",
+                "message": (
+                    "Meaning-based search needs a real embedding provider; this stack uses a mock."
+                ),
+            },
+        )
+    report = await index.index_batch(user["user_id"], limit=body.limit)
+    await _audit(request, user, "skill_catalog_index", f"{report.embedded}_entries", "success")
+    return {"embedded": report.embedded, "failed": report.failed, "remaining": report.remaining}
 
 
 @router.get("/facets")

@@ -7,6 +7,8 @@ const api = vi.hoisted(() => ({
   syncSource: vi.fn(),
   deleteSource: vi.fn(),
   listCatalog: vi.fn(),
+  getIndexStatus: vi.fn(),
+  indexBatch: vi.fn(),
   listTags: vi.fn(),
   getEntry: vi.fn(),
   getRequirements: vi.fn(),
@@ -123,8 +125,9 @@ const readyReq = { project_id: 'default', ready: true, can_enable: true, can_tri
 
 beforeEach(() => {
   Object.values(api).forEach((m) => m.mockReset());
-  api.listCatalog.mockResolvedValue({ items: [item()], total: 1, limit: 24, offset: 0 });
+  api.listCatalog.mockResolvedValue({ items: [item()], total: 1, limit: 24, offset: 0, terms: [], match: '', mode: 'words', fallbackReason: null });
   api.listTags.mockResolvedValue([{ tag: 'pdf', count: 1 }]);
+  api.getIndexStatus.mockResolvedValue({ total: 5670, indexed: 0, pending: 5670, characters: 900000, approxTokens: 300000, model: 'text-embedding-3-small', usable: true });
   api.listSources.mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
   api.getEntry.mockResolvedValue(detail());
   api.getRequirements.mockResolvedValue(readyReq);
@@ -545,6 +548,22 @@ describe('sources panel', () => {
     await waitFor(() => expect(api.listCatalog).toHaveBeenCalled());
   });
 
+  it('does not reload the suggestions or the sources list more than once after a sync', async () => {
+    withSources(src());
+    api.syncSource.mockResolvedValue({ ok: true, source_id: 's1', commit: 'a'.repeat(40), total: 1, created: 1, already_present: 0, skipped: 0, failed: 0, skip_reasons: {}, duplicate_names: 0, error_code: null });
+    render(Page);
+    const row = await screen.findByTestId('source-row');
+    api.getSuggestedSources.mockClear();
+    api.listSources.mockClear();
+
+    await fireEvent.click(within(row).getByRole('button', { name: /sync/i }));
+    await waitFor(() => expect(api.listSources).toHaveBeenCalled());
+
+    // a sync changes which sources exist? No: the suggestion list cannot change, so it is not refetched
+    expect(api.getSuggestedSources).not.toHaveBeenCalled();
+    expect(api.listSources).toHaveBeenCalledTimes(1);
+  });
+
   it('shows a failed sync as a failure with a plain reason, never as success', async () => {
     withSources(src());
     api.syncSource.mockResolvedValue({ ok: false, source_id: 's1', commit: null, total: 0, created: 0, already_present: 0, skipped: 0, failed: 0, skip_reasons: {}, duplicate_names: 0, error_code: 'rate_limit' });
@@ -585,6 +604,19 @@ describe('sources panel', () => {
     expect(api.syncSource).toHaveBeenCalledTimes(1);
     expect(button.disabled).toBe(true);
     release({ ok: true, source_id: 's1', commit: 'a'.repeat(40), total: 0, created: 0, already_present: 0, skipped: 0, failed: 0, skip_reasons: {}, duplicate_names: 0, error_code: null });
+  });
+
+  it('shows the confirmation inside the row you clicked, not at the end of a long list', async () => {
+    withSources(src({ id: 's1', repo: 'a/one' }), src({ id: 's2', repo: 'b/two' }), src({ id: 's3', repo: 'c/three' }));
+    render(Page);
+    const rows = await screen.findAllByTestId('source-row');
+
+    await fireEvent.click(within(rows[1]).getByRole('button', { name: /remove/i }));
+
+    const confirm = screen.getByTestId('source-confirm');
+    expect(rows[1].contains(confirm)).toBe(true);
+    expect(confirm.textContent).toContain('b/two');
+    expect(screen.getAllByTestId('source-confirm')).toHaveLength(1);
   });
 
   it('removes a source only after confirming, and says the skills are kept', async () => {
@@ -1083,5 +1115,175 @@ describe('suggested sources', () => {
     release({ added: 2, already_registered: 0, failed: 0 });
 
     await waitFor(() => expect(api.addSuggestedSources).toHaveBeenCalledTimes(1));
+  });
+});
+
+
+describe('searching by words and by meaning', () => {
+  const search = async (text: string) => {
+    const box = screen.getByTestId('skills-search');
+    await fireEvent.input(box, { target: { value: text } });
+    await fireEvent.keyDown(box, { key: 'Enter' });
+  };
+
+  it('asks for relevance order when there is a query', async () => {
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    await search('software engineering');
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'software engineering', sort: 'relevance' })));
+  });
+
+  it('keeps the chosen sort when the person picked one', async () => {
+    render(Page);
+    await screen.findByTestId('skill-card');
+    await fireEvent.change(screen.getByTestId('skills-sort'), { target: { value: '-name' } });
+
+    await search('python');
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ sort: '-name' })));
+  });
+
+  it('tells the person how the query was understood', async () => {
+    api.listCatalog.mockResolvedValue({ items: [item()], total: 1, limit: 24, offset: 0, terms: ['python', 'svelte'], match: 'any', mode: 'words', fallbackReason: null });
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    await search('python and svelte');
+
+    expect((await screen.findByTestId('search-explain')).textContent).toContain('No skill has every word');
+  });
+
+  it('shows no explanation when nothing was searched', async () => {
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    expect(screen.queryByTestId('search-explain')).toBeNull();
+  });
+
+  it('offers a by-meaning toggle that sends the mode', async () => {
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    await fireEvent.click(screen.getByTestId('mode-semantic'));
+    await search('start a python and svelte project');
+
+    await waitFor(() => expect(api.listCatalog).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'semantic' })));
+  });
+
+  it('shows the similarity of each result found by meaning', async () => {
+    api.listCatalog.mockResolvedValue({ items: [item({ similarity: 0.4123 })], total: 1, limit: 24, offset: 0, terms: [], match: '', mode: 'semantic', fallbackReason: null });
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    await search('python');
+
+    expect((await screen.findByTestId('similarity')).textContent).toContain('41%');
+  });
+
+  it('says plainly when the meaning search was not used', async () => {
+    api.listCatalog.mockResolvedValue({ items: [item()], total: 1, limit: 24, offset: 0, terms: ['python'], match: 'all', mode: 'words', fallbackReason: 'not_indexed' });
+    render(Page);
+    await screen.findByTestId('skill-card');
+
+    await search('python');
+
+    expect((await screen.findByTestId('search-explain')).textContent).toContain('not indexed yet');
+  });
+});
+
+describe('the meaning index panel', () => {
+  const openPanel = async () => {
+    render(Page);
+    await screen.findByTestId('skill-card');
+    await fireEvent.click(screen.getByTestId('index-open'));
+    return screen.findByTestId('index-panel');
+  };
+
+  it('shows the cost before anything is spent and spends nothing by opening', async () => {
+    const panel = await openPanel();
+
+    expect(panel.textContent).toContain('5,670');
+    expect(panel.textContent).toContain('300,000');
+    expect(api.indexBatch).not.toHaveBeenCalled();
+  });
+
+  it('asks for confirmation, then indexes batch by batch until none remain', async () => {
+    api.indexBatch
+      .mockResolvedValueOnce({ embedded: 100, failed: 0, remaining: 100 })
+      .mockResolvedValueOnce({ embedded: 100, failed: 0, remaining: 0 });
+    await openPanel();
+
+    await fireEvent.click(screen.getByTestId('index-start'));
+    expect(api.indexBatch).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByTestId('index-confirm'));
+
+    await waitFor(() => expect(api.indexBatch).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId('index-done')).toBeTruthy();
+  });
+
+  it('can be cancelled at the confirmation step without spending', async () => {
+    await openPanel();
+
+    await fireEvent.click(screen.getByTestId('index-start'));
+    await fireEvent.click(screen.getByTestId('index-cancel'));
+
+    expect(api.indexBatch).not.toHaveBeenCalled();
+  });
+
+  it('stops and says so when a batch fails', async () => {
+    api.indexBatch.mockResolvedValueOnce({ embedded: 0, failed: 100, remaining: 5670 });
+    await openPanel();
+
+    await fireEvent.click(screen.getByTestId('index-start'));
+    await fireEvent.click(screen.getByTestId('index-confirm'));
+
+    expect((await screen.findByTestId('index-error')).textContent).toContain('failed');
+    expect(api.indexBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not offer to spend when the provider is a mock', async () => {
+    api.getIndexStatus.mockResolvedValue({ total: 5, indexed: 0, pending: 5, characters: 100, approxTokens: 34, model: 'mock', usable: false });
+    const panel = await openPanel();
+
+    expect(panel.textContent).toContain('real embedding provider');
+    expect(screen.queryByTestId('index-start')).toBeNull();
+  });
+
+  it('says there is nothing to do when everything is indexed', async () => {
+    api.getIndexStatus.mockResolvedValue({ total: 5, indexed: 5, pending: 0, characters: 0, approxTokens: 0, model: 'm', usable: true });
+    const panel = await openPanel();
+
+    expect(panel.textContent).toContain('up to date');
+    expect(screen.queryByTestId('index-start')).toBeNull();
+  });
+
+  it('shows the folder of every skill so same-named ones can be told apart', async () => {
+    api.listCatalog.mockResolvedValue({
+      items: [item({ catalog_id: 'a', display_name: 'clean-architecture', path: 'skills/nestjs-clean/SKILL.md' })],
+      total: 1, limit: 24, offset: 0, terms: [], match: '', mode: 'words', fallbackReason: null,
+    });
+    render(Page);
+    const card = await screen.findByTestId('skill-card');
+    expect(within(card).getByTestId('card-path').textContent).toContain('skills/nestjs-clean');
+    expect(within(card).queryByTestId('card-twin')).toBeNull();
+  });
+
+  it('warns on each card whose name another skill on the page also carries', async () => {
+    api.listCatalog.mockResolvedValue({
+      items: [
+        item({ catalog_id: 'a', display_name: 'clean-architecture', path: 'one/SKILL.md' }),
+        item({ catalog_id: 'b', display_name: 'clean-architecture', path: 'two/SKILL.md' }),
+        item({ catalog_id: 'c', display_name: 'pdf-tools', path: 'three/SKILL.md' }),
+      ],
+      total: 3, limit: 24, offset: 0, terms: [], match: '', mode: 'words', fallbackReason: null,
+    });
+    render(Page);
+    const cards = await screen.findAllByTestId('skill-card');
+    expect(cards).toHaveLength(3);
+    expect(within(cards[0]).getByTestId('card-twin').textContent).toContain('Same name as another skill');
+    expect(within(cards[1]).getByTestId('card-twin')).toBeTruthy();
+    expect(within(cards[2]).queryByTestId('card-twin')).toBeNull();
   });
 });
